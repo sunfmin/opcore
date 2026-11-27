@@ -3,6 +3,7 @@
 mod stand;
 
 use opcore::{Copy, FieldType, ItemField, ItemParams, Sealer};
+use serde_json::json;
 use stand::{OTHER_TOKEN, Stand, TOKEN};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -10,7 +11,10 @@ use std::time::Duration;
 const TOOL: &str = "sesame";
 const HOUR: Duration = Duration::from_secs(3600);
 const STALE: Duration = Duration::ZERO;
+/// A Sync of a Copy that does not know its vault's id yet.
 const SIGN_IN_AND_LIST: [&str; 3] = ["init_client", "VaultsList", "ItemsList"];
+/// A Sync of a Copy that knows it: no `VaultsList`.
+const KNOWN_AND_LIST: [&str; 2] = ["init_client", "ItemsList"];
 
 /// A new, empty directory for one test's Copy.
 fn dir(test: &str) -> PathBuf {
@@ -95,7 +99,7 @@ fn past_its_life_a_sync_lists_once_and_gets_only_what_changed() {
     let ids = three(&stand, &path);
     let mut c = open(&stand, &path, STALE);
     assert_eq!(titles(&mut c), ["a", "b", "c"]);
-    assert_eq!(stand.calls(), SIGN_IN_AND_LIST);
+    assert_eq!(stand.calls(), KNOWN_AND_LIST);
     assert!(stand.0.borrow().got.is_empty());
 
     stand.change(&ids[0], "VALUE-A2");
@@ -103,10 +107,7 @@ fn past_its_life_a_sync_lists_once_and_gets_only_what_changed() {
     stand.0.borrow_mut().items.retain(|i| i["id"] != ids[1]);
     let mut c = open(&stand, &path, STALE);
     assert_eq!(titles(&mut c), ["a", "c"]);
-    assert_eq!(
-        stand.calls(),
-        ["init_client", "VaultsList", "ItemsList", "ItemsGetAll"]
-    );
+    assert_eq!(stand.calls(), ["init_client", "ItemsList", "ItemsGetAll"]);
     assert_eq!(stand.0.borrow().got, [[ids[0].clone(), ids[2].clone()]]);
     let a = c.find("a").unwrap().unwrap();
     assert_eq!((a.version, a.fields[0].value.as_str()), (2, "VALUE-A2"));
@@ -118,7 +119,7 @@ fn a_sync_on_asking_is_one_list_within_its_life_too() {
     three(&stand, &path);
     let mut c = open(&stand, &path, HOUR);
     c.sync().unwrap();
-    assert_eq!(stand.calls(), SIGN_IN_AND_LIST);
+    assert_eq!(stand.calls(), KNOWN_AND_LIST);
     c.sync().unwrap();
     assert_eq!(stand.calls(), ["ItemsList"]);
 }
@@ -129,10 +130,7 @@ fn a_write_keeps_what_the_client_answered_and_reads_nothing_back() {
     let ids = three(&stand, &path);
     let mut c = open(&stand, &path, HOUR);
     let edited = c.edit(&ids[0], &template("a2", "VALUE-A2")).unwrap();
-    assert_eq!(
-        stand.calls(),
-        ["init_client", "VaultsList", "ItemsGetAll", "ItemsPut"]
-    );
+    assert_eq!(stand.calls(), ["init_client", "ItemsGetAll", "ItemsPut"]);
     let kept = c.find(&ids[0]).unwrap().unwrap();
     assert_eq!((kept.title.as_str(), kept.version), ("a2", edited.version));
     assert_eq!(kept.fields[0].value, "VALUE-A2");
@@ -229,7 +227,7 @@ fn a_sync_keeps_the_untagged_items_it_listed_in_memory_alone() {
     assert_eq!(stand.calls(), Vec::<String>::new());
 
     warm.sync().unwrap();
-    assert_eq!(stand.calls(), SIGN_IN_AND_LIST);
+    assert_eq!(stand.calls(), KNOWN_AND_LIST);
     let others = warm.others().unwrap();
     assert_eq!(others.len(), 1);
     assert_eq!(
@@ -285,4 +283,106 @@ fn a_cold_sync_of_82_items_gets_them_in_batches_of_50() {
         ]
     );
     assert_eq!(c.find(&made[81].id).unwrap().unwrap().title, "i81");
+}
+
+/// What the Copy's file at `path` opens to, as JSON.
+fn held(path: &Path) -> serde_json::Value {
+    let sealed = std::fs::read(path).unwrap();
+    let plain = Sealer::new(TOKEN, &format!("{TOOL}'s copy of 1Password vault scratch"))
+        .open(&sealed)
+        .unwrap();
+    serde_json::from_slice(&plain).unwrap()
+}
+
+#[test]
+fn it_keeps_its_vaults_id_sealed_and_signs_in_with_it() {
+    let (stand, path) = (Stand::default(), dir("vault-id").join("copy"));
+    three(&stand, &path);
+    assert_eq!(held(&path)["vault_id"], "v1");
+    let sealed = std::fs::read(&path).unwrap();
+    assert!(!sealed.windows(8).any(|w| w == b"vault_id"));
+    let mut c = open(&stand, &path, STALE);
+    assert_eq!(titles(&mut c), ["a", "b", "c"]);
+    assert_eq!(stand.calls(), KNOWN_AND_LIST);
+}
+
+#[test]
+fn a_file_from_before_the_vault_id_opens_and_learns_it_once() {
+    let (stand, path) = (Stand::default(), dir("old-file").join("copy"));
+    let ids = three(&stand, &path);
+    let mut old = held(&path);
+    old.as_object_mut().unwrap().remove("vault_id");
+    let sealer = Sealer::new(TOKEN, &format!("{TOOL}'s copy of 1Password vault scratch"));
+    std::fs::write(&path, sealer.seal(&serde_json::to_vec(&old).unwrap())).unwrap();
+    // Within its Life it answers from the old file, with no call.
+    let mut c = open(&stand, &path, HOUR);
+    assert_eq!(c.find(&ids[0]).unwrap().unwrap().title, "a");
+    assert_eq!(stand.calls(), Vec::<String>::new());
+    c.sync().unwrap();
+    assert_eq!(stand.calls(), SIGN_IN_AND_LIST);
+    assert_eq!(held(&path)["vault_id"], "v1");
+    let mut next = open(&stand, &path, STALE);
+    assert_eq!(titles(&mut next), ["a", "b", "c"]);
+    assert_eq!(stand.calls(), KNOWN_AND_LIST);
+}
+
+#[test]
+fn a_remembered_vault_gone_from_its_id_is_found_again_once_and_the_call_retried() {
+    let (stand, path) = (Stand::default(), dir("moved").join("copy"));
+    three(&stand, &path);
+    stand.0.borrow_mut().scratch = Some("v3".into());
+    let mut c = open(&stand, &path, STALE);
+    assert_eq!(titles(&mut c), ["a", "b", "c"]);
+    assert_eq!(
+        stand.calls(),
+        ["init_client", "ItemsList", "VaultsList", "ItemsList"]
+    );
+    assert_eq!(held(&path)["vault_id"], "v3");
+    // A write retries the same way.
+    stand.0.borrow_mut().scratch = Some("v4".into());
+    let mut c = open(&stand, &path, HOUR);
+    c.create_all(&[template("d", "VALUE-D")]).unwrap();
+    assert_eq!(
+        stand.calls(),
+        [
+            "init_client",
+            "ItemsCreateAll",
+            "VaultsList",
+            "ItemsCreateAll"
+        ]
+    );
+    assert_eq!(held(&path)["vault_id"], "v4");
+    let mut next = open(&stand, &path, STALE);
+    assert_eq!(titles(&mut next), ["a", "b", "c", "d"]);
+    assert_eq!(stand.calls(), KNOWN_AND_LIST);
+}
+
+#[test]
+fn a_remembered_vault_no_longer_seen_answers_no_vault() {
+    let (stand, path) = (Stand::default(), dir("gone").join("copy"));
+    three(&stand, &path);
+    stand.0.borrow_mut().scratch = None;
+    let mut c = open(&stand, &path, STALE);
+    assert_eq!(c.sync(), Err(opcore::Error::NoVault("scratch".into())));
+    assert_eq!(stand.calls(), ["init_client", "ItemsList", "VaultsList"]);
+}
+
+#[test]
+fn a_failure_with_the_vault_where_it_was_is_that_failure_not_retried() {
+    let (stand, path) = (Stand::default(), dir("same-id").join("copy"));
+    three(&stand, &path);
+    let e = json!({"name": "Unknown", "message": "the server is down"});
+    stand.0.borrow_mut().fail = Some(e.to_string());
+    let mut c = open(&stand, &path, STALE);
+    assert_eq!(
+        c.sync(),
+        Err(opcore::Error::Failed("the server is down".into()))
+    );
+    assert_eq!(stand.calls(), ["init_client", "ItemsList", "VaultsList"]);
+    // The rate limit is never a reason to look the vault up.
+    let e = json!({"name": "RateLimitExceeded", "message": "later"});
+    stand.0.borrow_mut().fail = Some(e.to_string());
+    let mut c = open(&stand, &path, STALE);
+    assert_eq!(c.sync(), Err(opcore::Error::RateLimited("later".into())));
+    assert_eq!(stand.calls(), KNOWN_AND_LIST);
 }

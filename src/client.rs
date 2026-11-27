@@ -54,7 +54,11 @@ const NOT_ACTIVE: &str = "item is not in an active state";
 pub struct Client<C: Core = Wasm> {
     core: C,
     id: u64,
+    /// The vault's title, and its id.
+    vault: String,
     vault_id: String,
+    /// The id came from this Client's own `VaultsList`, not from its caller.
+    pub(crate) found: bool,
     /// Kept only to scrub it from errors.
     token: String,
 }
@@ -63,8 +67,20 @@ impl Client<Wasm> {
     /// Signs in with a service account `token` (one `init_client`) and finds
     /// the vault titled `vault` (one `VaultsList`).
     pub fn sign_in(token: &str, vault: &str) -> Result<Client<Wasm>, Error> {
+        Client::sign_in_to(token, vault, None)
+    }
+
+    /// As `sign_in`, to the vault whose id the caller remembers (`known`):
+    /// then no `VaultsList`, which spends a read and one of the account's
+    /// daily requests (ADR 0001). A call to a stale id fails as the Core
+    /// fails one to a vault it does not find; `Copy` then finds it again.
+    pub fn sign_in_to(
+        token: &str,
+        vault: &str,
+        known: Option<&str>,
+    ) -> Result<Client<Wasm>, Error> {
         let core = Wasm::new().map_err(|e| failure(e, &[token]))?;
-        Client::with_core(core, token, vault)
+        Client::with_core_to(core, token, vault, known)
     }
 }
 
@@ -96,7 +112,17 @@ struct Batch<T> {
 
 impl<C: Core> Client<C> {
     /// As `sign_in`, on the Core `core` (the real one, or a stand-in).
-    pub fn with_core(mut core: C, token: &str, vault: &str) -> Result<Client<C>, Error> {
+    pub fn with_core(core: C, token: &str, vault: &str) -> Result<Client<C>, Error> {
+        Client::with_core_to(core, token, vault, None)
+    }
+
+    /// As `sign_in_to`, on the Core `core`.
+    pub fn with_core_to(
+        mut core: C,
+        token: &str,
+        vault: &str,
+        known: Option<&str>,
+    ) -> Result<Client<C>, Error> {
         let answer = core
             .init_client(&client_config(token))
             .map_err(|e| failure(e, &[token]))?;
@@ -104,20 +130,32 @@ impl<C: Core> Client<C> {
         let mut client = Client {
             core,
             id,
-            vault_id: String::new(),
+            vault: vault.to_string(),
+            vault_id: known.unwrap_or_default().to_string(),
+            found: false,
             token: token.to_string(),
         };
-        let vaults: Vec<Vault> = client.call("VaultsList", json!({ "params": null }), &[])?;
-        client.vault_id = vaults
-            .into_iter()
-            .find(|v| v.title == vault)
-            .ok_or_else(|| Error::NoVault(vault.to_string()))?
-            .id;
+        if known.is_none() {
+            client.find_vault()?;
+        }
         Ok(client)
     }
 
     pub fn vault_id(&self) -> &str {
         &self.vault_id
+    }
+
+    /// Finds the vault's id by its title: one `VaultsList`. Whether the id
+    /// changed; `NoVault` when the service account sees no such vault.
+    pub(crate) fn find_vault(&mut self) -> Result<bool, Error> {
+        let vaults: Vec<Vault> = self.call("VaultsList", json!({ "params": null }), &[])?;
+        let id = vaults
+            .into_iter()
+            .find(|v| v.title == self.vault)
+            .ok_or_else(|| Error::NoVault(self.vault.clone()))?
+            .id;
+        self.found = true;
+        Ok(std::mem::replace(&mut self.vault_id, id) != self.vault_id)
     }
 
     /// The vault's active items tagged `tag`: one `ItemsList`, no read.

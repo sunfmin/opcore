@@ -11,6 +11,12 @@ Felix, 2026-11-27, control session, on this repo's plan.
   it, or when the tool asks for a fresh answer, a Sync: one `ItemsList`, then
   one `ItemsGetAll` of the items whose `updatedAt` is not the Copy's (a listing carries no version); items the
   list lacks leave the Copy. Both spend no read.
+- **The Copy keeps its vault's id** in the sealed file and signs in with it,
+  so a Sync makes no `VaultsList` (1 read, 1 account request: ADR 0001)
+  once the Copy knows the vault. A call on the kept id that fails finds the
+  vault again by one `VaultsList`: a changed id retries that call once; a
+  vault no longer listed is `NoVault`. A file without the id opens, and
+  learns it at its first sign-in.
 - **A write** goes to the vault, and what it returns becomes the Copy's
   entry, version included: no read back.
 - **Sealed at rest**: one file, XChaCha20-Poly1305 with a random nonce, its

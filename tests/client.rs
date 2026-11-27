@@ -15,6 +15,18 @@ fn signed_in() -> (Client<Stand>, Stand) {
     (client, stand)
 }
 
+#[test]
+fn a_sign_in_to_a_known_vault_id_lists_no_vaults() {
+    let stand = Stand::default();
+    let mut c = Client::with_core_to(stand.clone(), TOKEN, "scratch", Some("v1")).unwrap();
+    assert_eq!(c.vault_id(), "v1");
+    assert_eq!(c.list("t").unwrap(), []);
+    assert_eq!(stand.calls(), ["init_client", "ItemsList"]);
+    let c = Client::with_core_to(stand.clone(), TOKEN, "scratch", None).unwrap();
+    assert_eq!(c.vault_id(), "v1");
+    assert_eq!(stand.calls(), ["init_client", "VaultsList"]);
+}
+
 /// Items a, b and c, made in one call.
 fn three(c: &mut Client<Stand>) -> Vec<opcore::Item> {
     let t = [
