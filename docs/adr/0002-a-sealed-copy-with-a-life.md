@@ -1,6 +1,6 @@
 # A sealed Copy of a vault's items, answered within its Life
 
-Felix, 2026-11-27, control session, on optokens#23 and this repo's plan.
+Felix, 2026-11-27, control session, on this repo's plan.
 
 ## Decision
 
