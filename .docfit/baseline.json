@@ -2,10 +2,7 @@
   "docs/adr/0002-a-sealed-copy-with-a-life.md": {
     "local_refs": 1
   },
-  "src/lib.rs": {
-    "local_refs": 1
-  },
   "truefit.toml": {
-    "local_refs": 7
+    "local_refs": 2
   }
 }

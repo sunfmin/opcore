@@ -2,7 +2,7 @@
 [promises]
 sources = ["CLAUDE.md", "docs/adr/*.md"]
 
-# Kept until opcore#1 (the Core) and opcore#2 (the Copy) land their tests, which become each one's check.
+# The Copy's promises are kept until the Copy lands its tests, which become their check.
 
 [[promise]]
 name = "no-c"
@@ -14,22 +14,19 @@ check = ["test"]
 name = "least-budget"
 says = "Spend the least of the service account's budget: never a read where a list or a batch answers the same, never a read back of what was just written (ADR 0001)."
 source = "CLAUDE.md:8"
-kept = "the Core's calls come with opcore#1, whose tests count the calls on a stand-in Core"
-kept_until = "2027-02-28"
+check = ["test"]
 
 [[promise]]
 name = "batch-calls"
 says = "The least Budget: lists are `ItemsList`, reads `ItemsGetAll`, several creates or removes one batch call, and what a write returns is kept, not read back."
-source = "docs/adr/0001-the-1password-core-in-wasmi.md:23"
-kept = "the Core's calls come with opcore#1"
-kept_until = "2027-02-28"
+source = "docs/adr/0001-the-1password-core-in-wasmi.md:27"
+check = ["test"]
 
 [[promise]]
 name = "http-only-1password"
 says = "The host's `http_request` reaches only `*.1password.com` over HTTPS; any other URL is refused (ADR 0001)."
 source = "CLAUDE.md:9"
-kept = "the host functions come with opcore#1"
-kept_until = "2027-02-28"
+check = ["test"]
 
 [[promise]]
 name = "copy-answers-offline-within-life"
