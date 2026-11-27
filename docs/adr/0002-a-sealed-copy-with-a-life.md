@@ -10,10 +10,11 @@ Felix, 2026-11-27, control session, on this repo's plan.
 - **Within its Life**, the Copy answers with no network and no sign-in. Past
   it, or when the tool asks for a fresh answer, a Sync: one `ItemsList`, then
   one `ItemsGetAll` of the items whose `updatedAt` is not the Copy's (a listing carries no version); items the
-  list lacks leave the Copy. Both spend no read.
+  list lacks leave the Copy. Neither spends a read past the sign-in's.
 - **The Copy keeps its vault's id** in the sealed file and signs in with it,
-  so a Sync makes no `VaultsList` (1 read, 1 account request: ADR 0001)
-  once the Copy knows the vault. A call on the kept id that fails finds the
+  so a Sync makes no `VaultsList` once the Copy knows the vault: a round
+  trip saved (~551 ms per Sync), not the read, which the sign-in's first
+  vault call spends whichever it is (ADR 0001). A call on the kept id that fails finds the
   vault again by one `VaultsList`: a changed id retries that call once; a
   vault no longer listed is `NoVault`. A file without the id opens, and
   learns it at its first sign-in.

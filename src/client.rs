@@ -71,9 +71,9 @@ impl Client<Wasm> {
     }
 
     /// As `sign_in`, to the vault whose id the caller remembers (`known`):
-    /// then no `VaultsList`, which spends a read and one of the account's
-    /// daily requests (ADR 0001). A call to a stale id fails as the Core
-    /// fails one to a vault it does not find; `Copy` then finds it again.
+    /// then no `VaultsList`: one round trip fewer (ADR 0002). A call to a
+    /// stale id fails as the Core fails one to a vault it does not find;
+    /// `Copy` then finds it again.
     pub fn sign_in_to(
         token: &str,
         vault: &str,
