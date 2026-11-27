@@ -2,6 +2,7 @@
 //! Budget (ADR 0001).
 mod stand;
 
+use opcore::core::{Core, Failure, invocation};
 use opcore::{Client, Error, FieldType, ItemField, ItemParams};
 use serde_json::json;
 use stand::{Stand, TOKEN};
@@ -187,4 +188,51 @@ fn a_delete_all_refused_for_another_reason_is_not_retried_one_by_one() {
         Err(Error::Failed("vault is locked".into()))
     );
     assert_eq!(stand.calls(), ["ItemsDeleteAll"]);
+}
+
+/// `n` items, made in one call; their ids in order.
+fn many(c: &mut Client<Stand>, n: usize) -> Vec<String> {
+    let t: Vec<ItemParams> = (0..n)
+        .map(|i| template(&format!("i{i}"), &format!("v{i}")))
+        .collect();
+    c.create_all(&t)
+        .unwrap()
+        .into_iter()
+        .map(|i| i.id)
+        .collect()
+}
+
+#[test]
+fn the_stand_in_refuses_a_batch_of_more_than_50_ids_as_the_core_does() {
+    let mut stand = Stand::default();
+    let ids: Vec<String> = (0..51).map(|i| format!("{i:0>26}")).collect();
+    let call = |method| invocation(7, method, &json!({ "vault_id": "v1", "item_ids": ids }));
+    for (method, verb) in [("ItemsGetAll", "retrieve"), ("ItemsDeleteAll", "delete")] {
+        let want = format!(
+            "invalid user input: encountered the following errors: \
+             you can only {verb} up to 50 items at once"
+        );
+        let Err(Failure::Error(e)) = stand.invoke(&call(method)) else {
+            panic!("{method} of 51 ids is not refused");
+        };
+        let e: serde_json::Value = serde_json::from_str(&e).unwrap();
+        assert_eq!(e["name"], "InvalidConfiguration");
+        assert_eq!(e["message"], want.as_str());
+    }
+}
+
+#[test]
+fn reading_or_deleting_82_is_a_batch_call_of_50_then_one_of_32() {
+    let (mut c, stand) = signed_in();
+    let made = many(&mut c, 82);
+    stand.calls();
+    let ids: Vec<&str> = made.iter().map(String::as_str).rev().collect();
+    let items = c.get_all(&ids).unwrap();
+    assert_eq!(stand.calls(), ["ItemsGetAll", "ItemsGetAll"]);
+    let sizes: Vec<usize> = stand.0.borrow().got.iter().map(Vec::len).collect();
+    assert_eq!(sizes, [50, 32]);
+    assert_eq!(items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ids);
+    c.delete_all(&ids).unwrap();
+    assert_eq!(stand.calls(), ["ItemsDeleteAll", "ItemsDeleteAll"]);
+    assert_eq!(c.list("t").unwrap(), []);
 }

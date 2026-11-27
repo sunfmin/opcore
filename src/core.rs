@@ -14,6 +14,9 @@ pub const SDK_VERSION: &str = "v0.4.1";
 /// The SDK version the Core is told it is talking to (the release's
 /// `internal/release/version-build`).
 pub const SDK_BUILD: &str = "0040102";
+/// The most ids the Core takes in one batch call; it refuses a larger one
+/// whole (measured, ADR 0001).
+pub const BATCH_MOST: usize = 50;
 
 /// The `init_client` input for a service account `token` (the SDK's
 /// `ClientConfig`).

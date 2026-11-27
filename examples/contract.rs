@@ -3,11 +3,14 @@
 //! on stdin, then prints `done <name> <ms> <what it checked>`, so the
 //! script reads the Budget between steps. Any failed check exits 1.
 //! It writes items tagged `opcore-contract` only, and deletes them.
+use opcore::core::BATCH_MOST;
 use opcore::{Category, Client, FieldType, ItemField, ItemParams, ItemSection};
 use std::io::BufRead;
 use std::time::Instant;
 
 const TAG: &str = "opcore-contract";
+/// Items made: one batch past the Core's most, `BATCH_MOST`.
+const MANY: usize = BATCH_MOST + 1;
 
 fn main() {
     let token = std::env::var("OP_SERVICE_ACCOUNT_TOKEN").expect("OP_SERVICE_ACCOUNT_TOKEN");
@@ -21,34 +24,42 @@ fn main() {
         c.delete_all(&left.iter().map(String::as_str).collect::<Vec<_>>())?;
         Ok(((), format!("{} left from an earlier run", left.len())))
     });
-    let made = step("create_all(3)", || {
-        let made = c.create_all(&[
+    let made = step("create_all(51)", || {
+        let mut templates = vec![
             full(),
             plain("opcore-contract.b"),
             plain("opcore-contract.c"),
-        ])?;
+        ];
+        templates.extend((3..MANY).map(|i| plain(&format!("opcore-contract.{i:02}"))));
+        let made = c.create_all(&templates)?;
         check(
-            made.len() == 3 && made[0].version == 1,
-            "three items, version 1",
+            made.len() == MANY && made[0].version == 1,
+            "51 items, version 1",
         )?;
         let ids: Vec<String> = made.iter().map(|i| i.id.clone()).collect();
         println!("made {}", ids.join(" "));
-        Ok((ids, "3 items".into()))
+        Ok((
+            ids,
+            format!("{MANY} items, over the Core's {BATCH_MOST} a batch"),
+        ))
     });
     let ids: Vec<&str> = made.iter().map(String::as_str).collect();
     step("list", || {
-        let mut titles: Vec<String> = c.list(TAG)?.into_iter().map(|l| l.title).collect();
-        titles.sort();
-        let want = [
+        let titles: Vec<String> = c.list(TAG)?.into_iter().map(|l| l.title).collect();
+        check(titles.len() == MANY, "51 listed")?;
+        for t in [
             "opcore-contract.a",
             "opcore-contract.b",
             "opcore-contract.c",
-        ];
-        check(titles == want, "the three titles")?;
-        Ok(((), "3 listed".into()))
+        ] {
+            check(titles.iter().any(|x| x == t), t)?;
+        }
+        Ok(((), format!("{MANY} listed")))
     });
     step("get_all", || {
         let items = c.get_all(&ids)?;
+        let got: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        check(got == ids, "51 items, in the order asked")?;
         let a = &items[0];
         let want = full();
         // The Core answers the fields sorted, and no section as `""`.
@@ -82,7 +93,10 @@ fn main() {
         if named != want.sections {
             return Err(format!("check failed: the sections, got {:?}", a.sections).into());
         }
-        Ok(((), "3 read, fields, sections and notes as written".into()))
+        Ok((
+            (),
+            format!("{MANY} read in order, fields, sections and notes as written"),
+        ))
     });
     step("edit", || {
         let mut t = plain("opcore-contract.b2");
@@ -96,17 +110,19 @@ fn main() {
         Ok(((), "version 2".into()))
     });
     step("archive_all(1)", || {
-        c.archive_all(&ids[2..])?;
+        c.archive_all(&ids[2..3])?;
         Ok(((), "1 archived".into()))
     });
-    step("delete_all(2)", || {
-        c.delete_all(&ids[..2])?;
-        Ok(((), "2 active deleted".into()))
-    });
-    // The Core refuses an archived item in a batch: delete_all takes it alone.
-    step("delete_all(arch)", || {
-        c.delete_all(&ids[2..])?;
-        Ok(((), "1 archived deleted".into()))
+    // The Core refuses an archived item in a batch: delete_all takes it
+    // alone. Last, it is the whole of the second batch, past the first 50.
+    step("delete_all(51)", || {
+        let mut all: Vec<&str> = ids.iter().copied().filter(|i| *i != ids[2]).collect();
+        all.push(ids[2]);
+        c.delete_all(&all)?;
+        Ok((
+            (),
+            "50 active deleted in one batch, 1 archived alone".into(),
+        ))
     });
     step("list_again", || {
         let left = c.list(TAG)?;
