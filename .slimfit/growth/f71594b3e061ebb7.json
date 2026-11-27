@@ -1,0 +1,10 @@
+{
+  "tree": "b7c94f41f21d14f3d96e93fa7b4650da4ad7846a+d1fba762150c532c",
+  "lines": 945,
+  "serves": "opcore#15",
+  "considered": "Reused Client::edit's ItemsPut path for the replay (put), the Copy's with_vault/call for every push, the Sealer's HKDF derivation for the log's key, and factum's engine, store, retries, ordering keys and projection instead of a hand-written queue; weighed routing every write through the log (deleted: an extra list per online write) and a whole-item queue (rejected: loses other hosts' fields).",
+  "reviewer": "codex:01a21d2d-354a-7053-8607-4ca16dd978ca:default",
+  "author": "claude-code:c6e86955-9cfb-5636-b62d-8dfd63d6c418:opus",
+  "cut": "In src/client.rs, route edit and replay through the same ItemsPut and secret-redaction code. In src/copy.rs, move replay onto Copy while Log::push runs, reuse Copy::call, and delete Pusher and its five borrowed fields. In src/change.rs, use one generic Was<T> application for title, notes, and tags, and borrow sections for field lookup instead of cloning them. In src/pending.rs, use Pending as the Written payload in both the aggregate and projection, and combine the terminal event branches that remove the same operation.",
+  "answer": "Made all four cuts (b7c94f4): Client::edit now ends in Client::put; Pusher is gone, Copy::replay runs with the log taken out of the Copy and uses Copy::call; Was::apply serves title, notes and tags, and field lookups borrow item.sections; ItemEvent::Written carries a Pending, and Pushed/Refused share one branch in evolve and in the projection."
+}
