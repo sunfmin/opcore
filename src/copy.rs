@@ -293,21 +293,16 @@ impl<C: Core> Copy<C> {
         // a rate limit made nothing.
         let attempted =
             matches!(self.session, Session::In(_)) && !matches!(why, Error::RateLimited(_));
-        let log = self.log(true)?.expect("created");
         let mut made = Vec::new();
         for t in templates {
-            let (stream, id) = Log::new_local();
+            let id = Log::new_local();
             let op = Op::Create {
                 params: t.clone(),
                 attempted,
             };
-            log.write(stream, &id, op)?;
+            self.queue(&id, op, &t.title, Some(&why))?;
             made.push(created(&id, t));
         }
-        for i in &made {
-            self.waits(&why, "create", &i.title);
-        }
-        self.view = None;
         Ok(made)
     }
 
@@ -328,7 +323,7 @@ impl<C: Core> Copy<C> {
                 Err(e) => Some(e),
             }
         };
-        let [base] = self.bases(&[id], why.as_ref())?;
+        let base = self.base(id, why.as_ref())?;
         let change = Change::between(&base, template);
         let mut item = base.clone();
         change.apply(&mut item);
@@ -378,7 +373,7 @@ impl<C: Core> Copy<C> {
         }
         let bases: Vec<Item> = later
             .iter()
-            .map(|id| self.bases(&[*id], why.as_ref()).map(|[b]| b))
+            .map(|id| self.base(id, why.as_ref()))
             .collect::<Result<_, _>>()?;
         for (id, base) in later.iter().zip(bases) {
             let base_version = base.version;
@@ -391,26 +386,13 @@ impl<C: Core> Copy<C> {
         Ok(())
     }
 
-    /// The items `ids` as a read shows them now, for a write to wait on;
-    /// one the Copy does not hold cannot wait: the error the vault gave,
-    /// else `NoItem`.
-    fn bases<const N: usize>(
-        &mut self,
-        ids: &[&str; N],
-        why: Option<&Error>,
-    ) -> Result<[Item; N], Error> {
+    /// Item `id` as a read shows it now, for a write to wait on; one the
+    /// Copy does not hold cannot wait: the error the vault gave, else `NoItem`.
+    fn base(&mut self, id: &str, why: Option<&Error>) -> Result<Item, Error> {
         let view = self.view()?;
-        let mut found = Vec::with_capacity(N);
-        for id in ids {
-            let id = Log::vault_id_of(id, &view.ids);
-            match view.items.get(id) {
-                Some(i) => found.push(i.clone()),
-                None => return Err(why.cloned().unwrap_or_else(|| Error::NoItem(id.into()))),
-            }
-        }
-        Ok(found
-            .try_into()
-            .unwrap_or_else(|_| unreachable!("one per id")))
+        let id = Log::vault_id_of(id, &view.ids);
+        let found = view.items.get(id).cloned();
+        found.ok_or_else(|| why.cloned().unwrap_or_else(|| Error::NoItem(id.into())))
     }
 
     /// Whether item `id` has writes pending: a write on it waits behind them.
@@ -434,20 +416,12 @@ impl<C: Core> Copy<C> {
         log.write(Log::stream_of(id, &ids), id, op)?;
         self.view = None;
         let why = why.map_or_else(|| "a write before it waits".into(), Error::to_string);
-        self.waits_for(&why, name, title);
-        Ok(())
-    }
-
-    fn waits(&mut self, why: &Error, op: &str, title: &str) {
-        self.waits_for(&why.to_string(), op, title);
-    }
-
-    fn waits_for(&mut self, why: &str, op: &str, title: &str) {
         let w = format!(
-            "1Password could not take the {op} of `{title}` now ({why}); it waits in `{}` for the next Sync",
+            "1Password could not take the {name} of `{title}` now ({why}); it waits in `{}` for the next Sync",
             self.log_path.display()
         );
         warn(&mut self.write_warnings, w);
+        Ok(())
     }
 
     /// The pending writes, opened if their file is there, or if `create`.
@@ -472,9 +446,7 @@ impl<C: Core> Copy<C> {
 
     /// Pushes the pending writes due, if there are any: a Sync's last step.
     fn push(&mut self) -> Result<(), Error> {
-        if self.log(false)?.is_none() {
-            return Ok(());
-        }
+        self.log(false)?;
         let Some(log) = &self.log else {
             return Ok(());
         };

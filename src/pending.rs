@@ -411,10 +411,9 @@ impl Log {
         }
     }
 
-    /// A new create's stream, and its local id.
-    pub(crate) fn new_local() -> (Uuid, String) {
-        let u = Uuid::now_v7();
-        (u, local_id(u))
+    /// A new create's local id, which names its stream.
+    pub(crate) fn new_local() -> String {
+        local_id(Uuid::now_v7())
     }
 
     /// Records `op` on the item `id` in `stream`, and queues its push.

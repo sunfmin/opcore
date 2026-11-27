@@ -25,10 +25,17 @@ get of what changed, signed in to the vault id the Copy keeps (no vault
 lookup), and its writes keep what the vault answered.
 
 Past its Life, a read whose Sync fails answers from the Copy with a warning on stderr
-(`warning`), trying no Sync for one Life; `sync` and writes fail. `others`
+(`warning`), trying no Sync for one Life; `sync` fails. `others`
 answers the vault's items without the tag that this process's last Sync
 listed (no field), kept in memory only, never on disk. `Sealer` is
 its seal (sesame's format), for a tool's own state.
+
+A write the vault cannot take (rate limit, network, 1Password unavailable)
+waits, sealed in `<path>.pending` (a [factum](https://github.com/sunfmin/factum)
+log), and is answered at once: reads show it, `pending` lists the items
+waiting, and the next Sync that reaches the vault pushes it, each edit
+replayed on the current item. `write_warnings` names what waited, what
+the vault refused and the fields a push overwrote.
 
 `cargo test` runs with no network, on a stand-in Core. `./contract.sh`, run by
 hand with the token of the `sesame-scratch` service account, checks opcore

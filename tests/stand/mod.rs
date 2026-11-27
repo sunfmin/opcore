@@ -10,6 +10,9 @@ pub const TOKEN: &str = "ops_KNOWN-TOKEN";
 /// A second token the stand-in signs in.
 pub const OTHER_TOKEN: &str = "ops_OTHER-TOKEN";
 
+/// What `Vault::hook` runs.
+pub type Hook = Box<dyn FnMut(&str) -> Option<String>>;
+
 #[derive(Default)]
 pub struct Vault {
     /// The id of the vault titled `scratch`, where every item is; `None`,
@@ -31,7 +34,7 @@ pub struct Vault {
     /// Called with each method before it runs, the vault not borrowed (it
     /// may run another process on the stand-in); `Some` fails the call with
     /// that Core error.
-    pub hook: Option<Box<dyn FnMut(&str) -> Option<String>>>,
+    pub hook: Option<Hook>,
     /// `ItemsCreateAll` makes its items, then fails with this Core error:
     /// the answer lost on its way back.
     pub lose_answer: Option<String>,

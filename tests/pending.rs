@@ -74,7 +74,10 @@ fn rate(s: &Stand) {
     s.0.borrow_mut().fail = Some(e.to_string());
 }
 
-const FAILURES: [(&str, fn(&Stand)); 2] = [("network", network), ("rate", rate)];
+/// A failure set on the stand-in for its next call.
+type Fail = fn(&Stand);
+
+const FAILURES: [(&str, Fail); 2] = [("network", network), ("rate", rate)];
 
 fn titles(c: &mut Copy<Stand>) -> Vec<String> {
     let mut t: Vec<String> = c.items().unwrap().iter().map(|i| i.title.clone()).collect();
@@ -360,10 +363,10 @@ fn two_processes_syncing_at_once_push_each_operation_once() {
     // While the first pushes its first write, a second process syncs.
     let mut second = Some(open(&stand, &path, STALE));
     stand.0.borrow_mut().hook = Some(Box::new(move |m| {
-        if m == "ItemsCreateAll" || m == "ItemsPut" {
-            if let Some(mut s) = second.take() {
-                s.items().unwrap();
-            }
+        if (m == "ItemsCreateAll" || m == "ItemsPut")
+            && let Some(mut s) = second.take()
+        {
+            s.items().unwrap();
         }
         None
     }));
