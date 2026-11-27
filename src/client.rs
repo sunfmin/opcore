@@ -117,9 +117,15 @@ impl<C: Core> Client<C> {
 
     /// The vault's active items tagged `tag`: one `ItemsList`, no read.
     pub fn list(&mut self, tag: &str) -> Result<Vec<Listed>, Error> {
-        let mut all = self.overviews()?;
-        all.retain(|i| i.tags.iter().any(|t| t == tag));
-        Ok(all)
+        Ok(self.list_split(tag)?.0)
+    }
+
+    /// The vault's active items tagged `tag`, and those not: one `ItemsList`.
+    pub(crate) fn list_split(&mut self, tag: &str) -> Result<(Vec<Listed>, Vec<Listed>), Error> {
+        let all = self.overviews()?;
+        Ok(all
+            .into_iter()
+            .partition(|i| i.tags.iter().any(|t| t == tag)))
     }
 
     fn overviews(&mut self) -> Result<Vec<Listed>, Error> {

@@ -2,7 +2,7 @@
 //! Life, synced by one list and one batch get, sealed at rest (ADR 0002).
 mod stand;
 
-use opcore::{Copy, FieldType, ItemField, ItemParams};
+use opcore::{Copy, FieldType, ItemField, ItemParams, Sealer};
 use stand::{OTHER_TOKEN, Stand, TOKEN};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -210,4 +210,42 @@ fn its_file_is_the_owners_alone() {
     three(&stand, &path);
     let mode = std::fs::metadata(&path).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn a_sync_keeps_the_untagged_items_it_listed_in_memory_alone() {
+    let (stand, d) = (Stand::default(), dir("others"));
+    let path = d.join("copy");
+    three(&stand, &path);
+    let mut c = open(&stand, &path, HOUR);
+    let mut theirs = template("UNTAGGED-github", "VALUE-G");
+    theirs.tags = vec!["personal".into()];
+    let made = c.create_all(&[theirs]).unwrap();
+    stand.calls();
+    // A warm Copy within its Life: no Sync in this process, no call.
+    let mut warm = open(&stand, &path, HOUR);
+    assert_eq!(titles(&mut warm), ["a", "b", "c"]);
+    assert!(warm.others().is_none());
+    assert_eq!(stand.calls(), Vec::<String>::new());
+
+    warm.sync().unwrap();
+    assert_eq!(stand.calls(), SIGN_IN_AND_LIST);
+    let others = warm.others().unwrap();
+    assert_eq!(others.len(), 1);
+    assert_eq!(
+        (others[0].id.as_str(), others[0].title.as_str()),
+        (made[0].id.as_str(), "UNTAGGED-github")
+    );
+    assert_eq!(titles(&mut warm), ["a", "b", "c"]);
+    assert_eq!(stand.calls(), Vec::<String>::new());
+    let sealed = std::fs::read(&path).unwrap();
+    let plain = Sealer::new(TOKEN, &format!("{TOOL}'s copy of 1Password vault scratch"))
+        .open(&sealed)
+        .unwrap();
+    let title = b"UNTAGGED-github";
+    for bytes in [&sealed, &plain] {
+        assert!(!bytes.windows(title.len()).any(|w| w == title));
+    }
+    // Nor is it in what the file opens to: the next process holds none.
+    assert!(open(&stand, &path, HOUR).others().is_none());
 }

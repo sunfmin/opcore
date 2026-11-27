@@ -1,9 +1,11 @@
 //! The Copy (ADR 0002): the items a tool tags with its own name, sealed on
 //! disk, answered with no network within its Life. A Sync is one `list` and
 //! one `get_all` of what changed; a write keeps what the Client answered.
+//! The vault's items without the tag that a Sync listed are kept in memory
+//! only (`others`), never sealed: they are not the Copy's.
 use crate::client::{Client, Error};
 use crate::core::{Core, Wasm};
-use crate::item::{Item, ItemParams};
+use crate::item::{Item, ItemParams, Listed};
 use crate::private;
 use crate::sealed::Sealer;
 use serde::{Deserialize, Serialize};
@@ -27,6 +29,8 @@ pub struct Copy<C: Core = Wasm> {
     tag: String,
     life: Duration,
     held: Held,
+    /// The untagged items the last Sync of this process listed.
+    others: Option<Vec<Listed>>,
     client: Option<Client<C>>,
     sign_in: Option<SignIn<C>>,
 }
@@ -81,6 +85,7 @@ impl<C: Core> Copy<C> {
             tag: tool.to_string(),
             life,
             held,
+            others: None,
             client: None,
             sign_in: Some(sign_in),
         }
@@ -102,6 +107,14 @@ impl<C: Core> Copy<C> {
             .or_else(|| items.values().find(|i| i.title == query)))
     }
 
+    /// The vault's active items without the tool's tag (id, title, tags,
+    /// `updatedAt`: no field) that the last Sync of this process listed;
+    /// `None` when this process has not synced. Never on disk. A tool that
+    /// must see them (a title another item holds) calls `sync` first.
+    pub fn others(&self) -> Option<&[Listed]> {
+        self.others.as_deref()
+    }
+
     fn within_life(&mut self) -> Result<(), Error> {
         let synced = UNIX_EPOCH + Duration::from_secs(self.held.synced_at);
         match SystemTime::now().duration_since(synced) {
@@ -112,10 +125,11 @@ impl<C: Core> Copy<C> {
 
     /// Makes the Copy the vault's again (a tool's `--fresh`): one `list` of
     /// the tag, one `get_all` of the items whose `updatedAt` is not the
-    /// Copy's (none, no call), and the items the list lacks leave.
+    /// Copy's (none, no call), and the items the list lacks leave. The
+    /// list's untagged items are `others`.
     pub fn sync(&mut self) -> Result<(), Error> {
         let tag = self.tag.clone();
-        let listed = self.client()?.list(&tag)?;
+        let (listed, others) = self.client()?.list_split(&tag)?;
         let held = &self.held.items;
         let changed: Vec<&str> = listed
             .iter()
@@ -134,6 +148,7 @@ impl<C: Core> Copy<C> {
                 .map_or(0, |d| d.as_secs()),
             items,
         };
+        self.others = Some(others);
         self.save()
     }
 

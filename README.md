@@ -17,10 +17,13 @@ Why it is built this way: [docs/adr/](docs/adr/).
 `Client::sign_in(token, vault)` signs in; `list`, `get_all`, `get`,
 `create_all`, `edit`, `archive_all` and `delete_all` work on items, typed as
 the SDK models them (`src/item.rs`, which also says how each reads in `op`).
+
 `Copy::open(path, token, vault, tool, life)` keeps the items a tool tags
 with its own name sealed at `path`: `items` and `find` answer from disk with
 no sign-in within `life`, a Sync (past it, or `sync`) is one list and one batch
-get of what changed, and its writes keep what the vault answered. `Sealer` is
+get of what changed, and its writes keep what the vault answered. `others`
+answers the vault's items without the tag that this process's last Sync
+listed (no field), kept in memory only, never on disk. `Sealer` is
 its seal (sesame's format), for a tool's own state.
 
 `cargo test` runs with no network, on a stand-in Core. `./contract.sh`, run by
