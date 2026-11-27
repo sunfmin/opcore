@@ -1,0 +1,10 @@
+{
+  "tree": "9e7a0cf16bbf6a4740992ef20384690524b273ee+d1fba762150c532c",
+  "lines": 990,
+  "serves": "opcore#2",
+  "considered": "extism and wasmtime as the host (rejected: C, ADR 0001); ureq or hyper as the HTTP client (rejected: their rustls defaults pull ring/aws-lc, and a 1-host keep-alive client is ~150 lines); the scratch prototypes kernel.rs/probe.rs (reused: kernel.rs became src/kernel.rs, on a flat arena); sesame's op.rs Op seam (mirrored, not depended on: it shells out to op); serde_json::Value items (rejected by the issue: typed structs)",
+  "reviewer": "codex:01a21c7c-76d8-78f3-8644-ee65531188f3:default",
+  "author": "claude-code:69c526bc-3be6-55bc-9906-7b36214e51d2:opus",
+  "cut": "From the supplied diff, share the service-account config and raw invocation builders between src/client.rs and examples/signin.rs to keep the raw CLI and its timings with one wire format. In src/client.rs, reuse one per-ID call loop for archive and fallback delete. In src/http.rs and src/core.rs, carry header maps through to JSON serialization directly, build the response once after selecting body framing, and evict the connection once after the final exchange result. In src/core.rs, register the identical length imports and clock imports from their respective name lists. In tests/client.rs, reuse the three-item setup across the batch tests.",
+  "answer": "Made every cut: core::client_config and core::invocation, used by Client and examples/signin.rs; Client::each for ItemsArchive and the ItemsDelete fallback; http::Headers (a BTreeMap) from the Core's request through to http_headers' JSON, read_response builds its Response once, send evicts once; length/length_unsafe and the two clocks registered from name lists; tests/client.rs three(). Tests, clippy (native, windows-msvc) and contract.sh against sesame-scratch pass after them."
+}
