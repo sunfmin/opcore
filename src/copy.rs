@@ -222,13 +222,10 @@ impl<C: Core> Copy<C> {
     fn answer(&mut self) -> Result<&View, Error> {
         self.within_life()?;
         self.view()?;
-        if let Some(w) = self.left_out.clone() {
+        if let Some(w) = &self.left_out {
             eprintln!("warning: {w}");
-            self.warning = Some(
-                self.warning
-                    .take()
-                    .map_or(w.clone(), |b| format!("{b}; {w}")),
-            );
+            let both = |b| format!("{b}; {w}");
+            self.warning = Some(self.warning.take().map_or_else(|| w.clone(), both));
         }
         self.view()
     }
@@ -505,7 +502,7 @@ impl<C: Core> Copy<C> {
             self.log = Some(log);
             return Err(e);
         }
-        self.held.ids.extend(log.close()?);
+        self.held.ids.extend(log.close(self.log_key)?);
         Ok(())
     }
 

@@ -333,7 +333,6 @@ pub(crate) enum Pushed {
 /// The pending writes of one Copy, in the sealed file at `path`.
 pub(crate) struct Log {
     path: PathBuf,
-    key: [u8; 32],
     engine: Engine<SealedStore>,
     /// This process's name in the leases it takes.
     holder: String,
@@ -385,7 +384,6 @@ impl Log {
         );
         Ok(Log {
             path: path.to_path_buf(),
-            key,
             engine,
             holder,
         })
@@ -446,13 +444,13 @@ impl Log {
         Ok(Reading { ops, ids })
     }
 
-    /// Closes the log, answering the local ids its pushed creates map (as
+    /// Closes the log (opened with `key`), answering the local ids its pushed creates map (as
     /// `Reading::ids`). A file with nothing pending is removed, so a token
     /// that did not seal it has nothing to open; it stays if a process wrote
     /// to it (or compacted it) since it was read: the next Sync tries again.
-    pub(crate) fn close(self) -> Result<BTreeMap<String, String>, Error> {
+    pub(crate) fn close(self, key: [u8; 32]) -> Result<BTreeMap<String, String>, Error> {
         let ids = self.read()?.ids;
-        let (path, key) = (self.path.clone(), self.key);
+        let path = self.path.clone();
         // Closed first: a lock this process holds on the file stops its own.
         drop(self);
         let mut lock = path.clone().into_os_string();

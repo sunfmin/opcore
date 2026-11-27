@@ -388,12 +388,7 @@ fn two_processes_syncing_at_once_push_each_operation_once() {
 #[test]
 fn a_damaged_pending_store_is_an_error_and_is_left_as_it_is() {
     let (stand, d) = (Stand::default(), dir("unopened"));
-    let path = d.join("copy");
-    let ids = three(&stand, &path);
-    let mut c = open(&stand, &path, HOUR);
-    rate(&stand);
-    c.edit(&ids[0], &template("a", "VALUE-A2", "VALUE-AG"))
-        .unwrap();
+    let (path, _) = edit_waits(&stand, &d);
     let file = d.join("copy.pending");
     let before = std::fs::read(&file).unwrap();
 
@@ -531,6 +526,17 @@ fn a_write_by_the_vault_id_of_a_pushed_create_waits_on_that_item() {
     );
 }
 
+/// A Copy in `d` holding a, b and c, with an edit of a waiting: its path, and the ids.
+fn edit_waits(stand: &Stand, d: &Path) -> (PathBuf, Vec<String>) {
+    let path = d.join("copy");
+    let ids = three(stand, &path);
+    rate(stand);
+    let mut c = open(stand, &path, HOUR);
+    c.edit(&ids[0], &template("a", "VALUE-A2", "VALUE-AG"))
+        .unwrap();
+    (path, ids)
+}
+
 fn other(stand: &Stand, path: &Path) -> Copy<Stand> {
     Copy::with_core(stand.clone(), path, OTHER_TOKEN, "scratch", TOOL, HOUR)
 }
@@ -538,12 +544,7 @@ fn other(stand: &Stand, path: &Path) -> Copy<Stand> {
 #[test]
 fn once_a_sync_pushed_every_write_another_token_reads_with_no_error_and_no_warning() {
     let (stand, d) = (Stand::default(), dir("pushed-other"));
-    let path = d.join("copy");
-    let ids = three(&stand, &path);
-    let mut c = open(&stand, &path, HOUR);
-    rate(&stand);
-    c.edit(&ids[0], &template("a", "VALUE-A2", "VALUE-AG"))
-        .unwrap();
+    let (path, ids) = edit_waits(&stand, &d);
     assert!(d.join("copy.pending").exists());
     let mut next = open(&stand, &path, STALE);
     assert_eq!(titles(&mut next), ["a", "b", "c"]);
@@ -568,12 +569,7 @@ fn once_a_sync_pushed_every_write_another_token_reads_with_no_error_and_no_warni
 #[test]
 fn writes_another_token_sealed_are_left_out_of_reads_with_a_warning_and_refuse_writes() {
     let (stand, d) = (Stand::default(), dir("sealed-other"));
-    let path = d.join("copy");
-    let ids = three(&stand, &path);
-    let mut c = open(&stand, &path, HOUR);
-    rate(&stand);
-    c.edit(&ids[0], &template("a", "VALUE-A2", "VALUE-AG"))
-        .unwrap();
+    let (path, ids) = edit_waits(&stand, &d);
     let file = d.join("copy.pending");
     let before = std::fs::read(&file).unwrap();
 
