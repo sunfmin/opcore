@@ -28,6 +28,13 @@ pub struct Vault {
     pub short: bool,
     /// The ids of each `ItemsGetAll`, in order.
     pub got: Vec<Vec<String>>,
+    /// Called with each method before it runs, the vault not borrowed (it
+    /// may run another process on the stand-in); `Some` fails the call with
+    /// that Core error.
+    pub hook: Option<Box<dyn FnMut(&str) -> Option<String>>>,
+    /// `ItemsCreateAll` makes its items, then fails with this Core error:
+    /// the answer lost on its way back.
+    pub lose_answer: Option<String>,
 }
 
 #[derive(Clone)]
@@ -96,6 +103,15 @@ impl Core for Stand {
             .as_str()
             .unwrap()
             .to_string();
+        let hook = self.0.borrow_mut().hook.take();
+        if let Some(mut h) = hook {
+            let failed = h(&name);
+            self.0.borrow_mut().hook.get_or_insert(h);
+            if let Some(e) = failed {
+                self.0.borrow_mut().calls.push(name);
+                return Err(Failure::Error(e));
+            }
+        }
         let p = &inv["invocation"]["parameters"]["parameters"];
         let mut v = self.0.borrow_mut();
         v.calls.push(name.clone());
@@ -183,6 +199,9 @@ impl Core for Stand {
                 }
                 if v.short {
                     each.pop();
+                }
+                if let Some(e) = v.lose_answer.take() {
+                    return Err(Failure::Error(e));
                 }
                 json!({"individualResponses": each})
             }

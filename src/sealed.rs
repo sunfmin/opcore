@@ -24,12 +24,8 @@ impl Sealer {
     /// The key is HKDF-SHA256 of `secret`, for `context` (what the bytes are,
     /// and for whom): the same secret seals each context under its own key.
     pub fn new(secret: &str, context: &str) -> Sealer {
-        let mut key = [0u8; 32];
-        Hkdf::<Sha256>::new(Some(MAGIC), secret.as_bytes())
-            .expand(context.as_bytes(), &mut key)
-            .unwrap_or_else(|_| unreachable!("32 bytes is a valid HKDF-SHA256 length"));
         Sealer {
-            cipher: XChaCha20Poly1305::new(&Key::from(key)),
+            cipher: XChaCha20Poly1305::new(&Key::from(key(secret, context))),
             context: context.as_bytes().to_vec(),
         }
     }
@@ -67,6 +63,16 @@ impl Sealer {
             )
             .ok()
     }
+}
+
+/// HKDF-SHA256 of `secret` for `context`: the key of a `Sealer`, and of any
+/// other store sealed under the token (the pending writes, ADR 0003).
+pub(crate) fn key(secret: &str, context: &str) -> [u8; 32] {
+    let mut key = [0u8; 32];
+    Hkdf::<Sha256>::new(Some(MAGIC), secret.as_bytes())
+        .expand(context.as_bytes(), &mut key)
+        .unwrap_or_else(|_| unreachable!("32 bytes is a valid HKDF-SHA256 length"));
+    key
 }
 
 #[cfg(test)]

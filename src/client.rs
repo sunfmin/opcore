@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Error {
     /// No item of the vault has this id or title.
     NoItem(String),
@@ -47,6 +47,41 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// How a failure that did not reach 1Password, or that 1Password answered
+/// with "not now", reads, lowercased: the network's and HTTP's words, and
+/// 1Password's own for a server that is down. Any other `Failed` is 1Password's
+/// answer to the call (not found, bad params, permission).
+const UNREACHED: [&str; 12] = [
+    "error sending request",
+    "connection",
+    "timed out",
+    "os error",
+    "dns",
+    "failed to lookup",
+    "network",
+    "bad http answer",
+    "unexpected end of file",
+    "unavailable",
+    "server error",
+    "server is down",
+];
+
+impl Error {
+    /// The vault could not be reached now: the rate limit, the network, or
+    /// 1Password unavailable. The same call may land later, so a write that
+    /// fails so waits (ADR 0003); any other error is the call's answer.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Error::RateLimited(_) => true,
+            Error::Failed(m) => {
+                let m = m.to_lowercase();
+                UNREACHED.iter().any(|w| m.contains(w))
+            }
+            _ => false,
+        }
+    }
+}
 
 /// The Core v0.4.1's refusal of an `ItemsDeleteAll` that holds an archived item.
 const NOT_ACTIVE: &str = "item is not in an active state";
@@ -281,6 +316,18 @@ impl<C: Core> Client<C> {
         item.notes = template.notes.clone();
         item.tags = template.tags.clone();
         let secrets = values(std::slice::from_ref(template));
+        self.call("ItemsPut", json!({ "item": item }), &secrets)
+    }
+
+    /// Replaces `item` with itself as given, at its version: one `ItemsPut`
+    /// and no read, for a caller that holds the current item (a Sync's).
+    pub(crate) fn put(&mut self, item: &Item) -> Result<Item, Error> {
+        let secrets: Vec<&str> = item
+            .fields
+            .iter()
+            .map(|f| f.value.as_str())
+            .chain([item.notes.as_str()])
+            .collect();
         self.call("ItemsPut", json!({ "item": item }), &secrets)
     }
 

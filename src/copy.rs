@@ -6,13 +6,19 @@
 //! its vault's id and signs in with it: a Sync makes no `VaultsList`.
 //! A read past the Life whose Sync fails answers from a Copy that synced
 //! before, with a warning, and tries no Sync again for one Life.
+//!
+//! A write that cannot reach the vault waits in the pending writes beside
+//! it (ADR 0003, `pending`), and reads answer the Copy with them applied;
+//! each Sync that reaches the vault pushes them.
+use crate::change::{Change, created};
 use crate::client::{Client, Error};
 use crate::core::{Core, Wasm};
 use crate::item::{Item, ItemParams, Listed};
+use crate::pending::{Log, Op, Pending, Pushed, Reading, Stream};
 use crate::private;
-use crate::sealed::Sealer;
+use crate::sealed::{self, Sealer};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -41,6 +47,32 @@ struct Failed {
 /// Signs in, to the vault id given if any.
 type SignIn<C> = Box<dyn FnOnce(Option<&str>) -> Result<Client<C>, Error>>;
 
+/// This process's sign-in: not yet tried, signed in, or failed (and not
+/// tried again: every call answers its error).
+enum Session<C: Core> {
+    Out(SignIn<C>),
+    In(Client<C>),
+    Refused(Error),
+}
+
+/// An item with a write that is not in the vault yet (ADR 0003): its id as
+/// reads give it (a local id for a create not yet pushed), its title, and
+/// the write: `create`, `edit`, `archive` or `delete`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingWrite {
+    pub id: String,
+    pub title: String,
+    pub write: &'static str,
+}
+
+/// The Copy with its pending writes applied, as reads answer it.
+struct View {
+    items: BTreeMap<String, Item>,
+    pending: Vec<PendingWrite>,
+    /// A pushed create's local id to its vault id, and back.
+    ids: BTreeMap<String, String>,
+}
+
 pub struct Copy<C: Core = Wasm> {
     path: PathBuf,
     sealer: Sealer,
@@ -49,10 +81,17 @@ pub struct Copy<C: Core = Wasm> {
     held: Held,
     /// The untagged items the last Sync of this process listed.
     others: Option<Vec<Listed>>,
-    client: Option<Client<C>>,
-    sign_in: Option<SignIn<C>>,
+    session: Session<C>,
     /// Why the last read answered from a Copy past its Life.
     warning: Option<String>,
+    /// The pending writes' file and key, and the log once opened.
+    log_path: PathBuf,
+    log_key: [u8; 32],
+    log: Option<Log>,
+    /// Built at a read, dropped at any change.
+    view: Option<View>,
+    /// What this process's writes and pushes warned.
+    write_warnings: Vec<String>,
 }
 
 impl Copy<Wasm> {
@@ -60,7 +99,7 @@ impl Copy<Wasm> {
     /// and answered without a sync for `life` after the last. A file that
     /// does not open (another token, vault or tool, damage, an older format)
     /// is an empty Copy, which the first answer syncs. Signs in only when it
-    /// syncs or writes.
+    /// syncs or writes. Its pending writes are kept at `path` + `.pending`.
     pub fn open(path: &Path, token: &str, vault: &str, tool: &str, life: Duration) -> Copy<Wasm> {
         let (t, v) = (token.to_string(), vault.to_string());
         let sign_in = Box::new(move |known: Option<&str>| Client::sign_in_to(&t, &v, known));
@@ -100,6 +139,9 @@ impl<C: Core> Copy<C> {
             .and_then(|b| sealer.open(&b))
             .and_then(|plain| serde_json::from_slice(&plain).ok())
             .unwrap_or_default();
+        let mut log_path = path.as_os_str().to_os_string();
+        log_path.push(".pending");
+        let context = format!("{tool}'s pending writes to 1Password vault {vault}");
         Copy {
             path: path.to_path_buf(),
             sealer,
@@ -107,27 +149,41 @@ impl<C: Core> Copy<C> {
             life,
             held,
             others: None,
-            client: None,
-            sign_in: Some(sign_in),
+            session: Session::Out(sign_in),
             warning: None,
+            log_path: log_path.into(),
+            log_key: sealed::key(token, &context),
+            log: None,
+            view: None,
+            write_warnings: Vec::new(),
         }
     }
 
-    /// Every item of the Copy, by id; synced first if past its Life, or
-    /// as held if that Sync fails (`warning`).
+    /// Every item of the Copy, by id, its pending writes applied; synced
+    /// first if past its Life, or as held if that Sync fails (`warning`).
     pub fn items(&mut self) -> Result<Vec<&Item>, Error> {
         self.within_life()?;
-        Ok(self.held.items.values().collect())
+        Ok(self.view()?.items.values().collect())
     }
 
-    /// The item with id or title `query`, if the Copy holds one; synced
-    /// first if past its Life, or as held if that Sync fails (`warning`).
+    /// The item with id (a local id among them) or title `query`, if the
+    /// Copy holds one, its pending writes applied; synced first if past its
+    /// Life, or as held if that Sync fails (`warning`).
     pub fn find(&mut self, query: &str) -> Result<Option<&Item>, Error> {
         self.within_life()?;
-        let items = &self.held.items;
+        let view = self.view()?;
+        let items = &view.items;
+        let mapped = items.get(Log::vault_id_of(query, &view.ids));
         Ok(items
             .get(query)
+            .or(mapped)
             .or_else(|| items.values().find(|i| i.title == query)))
+    }
+
+    /// The items with writes not in the vault yet, in the order they wait,
+    /// so a tool can mark them. No Sync, no network.
+    pub fn pending(&mut self) -> Result<Vec<PendingWrite>, Error> {
+        Ok(self.view()?.pending.clone())
     }
 
     /// The vault's active items without the tool's tag (id, title, tags,
@@ -144,6 +200,14 @@ impl<C: Core> Copy<C> {
     /// failure and the Copy's age, never a value. `None`, a current answer.
     pub fn warning(&self) -> Option<&str> {
         self.warning.as_deref()
+    }
+
+    /// What this process's writes and pushes warned, each also on stderr:
+    /// a write that waits for the vault, a pending write the vault refused
+    /// (dropped), the fields a pushed edit overwrote that changed in the
+    /// vault since it was made. Names items and fields, never a value.
+    pub fn write_warnings(&self) -> &[String] {
+        &self.write_warnings
     }
 
     /// Past its Life, a Sync; one that fails leaves the Copy as held, with
@@ -184,24 +248,20 @@ impl<C: Core> Copy<C> {
     /// Makes the Copy the vault's again (a tool's `--fresh`): one `list` of
     /// the tag, one `get_all` of the items whose `updatedAt` is not the
     /// Copy's (none, no call), and the items the list lacks leave. The
-    /// list's untagged items are `others`.
+    /// list's untagged items are `others`. Then the pending writes due are
+    /// pushed, each replayed on the item as this Sync found it.
     pub fn sync(&mut self) -> Result<(), Error> {
         let (tag, held) = (&self.tag, &self.held.items);
-        let (listed, others, got) = with_vault(
-            &mut self.client,
-            &mut self.sign_in,
-            &mut self.held.vault_id,
-            |c| {
-                let (listed, others) = c.list_split(tag)?;
-                let changed: Vec<&str> = listed
-                    .iter()
-                    .filter(|l| held.get(&l.id).is_none_or(|i| i.updated_at != l.updated_at))
-                    .map(|l| l.id.as_str())
-                    .collect();
-                let got = c.get_all(&changed)?;
-                Ok((listed, others, got))
-            },
-        )?;
+        let (listed, others, got) = with_vault(&mut self.session, &mut self.held.vault_id, |c| {
+            let (listed, others) = c.list_split(tag)?;
+            let changed: Vec<&str> = listed
+                .iter()
+                .filter(|l| held.get(&l.id).is_none_or(|i| i.updated_at != l.updated_at))
+                .map(|l| l.id.as_str())
+                .collect();
+            let got = c.get_all(&changed)?;
+            Ok((listed, others, got))
+        })?;
         let mut items: BTreeMap<String, Item> = listed
             .iter()
             .filter_map(|l| self.held.items.remove_entry(&l.id))
@@ -211,45 +271,233 @@ impl<C: Core> Copy<C> {
         self.held.failed = None;
         self.held.items = items;
         self.others = Some(others);
-        self.save()
+        self.view = None;
+        let pushed = self.push();
+        self.save()?;
+        pushed
     }
 
-    /// `Client::create_all`; each item made is the Copy's.
+    /// `Client::create_all`; each item made is the Copy's. When the vault
+    /// cannot be reached, each waits as a pending create and is answered at
+    /// once with a local id.
     pub fn create_all(&mut self, templates: &[ItemParams]) -> Result<Vec<Item>, Error> {
-        let made = self.call(|c| c.create_all(templates))?;
-        self.keep(&made)?;
+        let why = match self.call(|c| c.create_all(templates)) {
+            Ok(made) => {
+                self.keep(&made)?;
+                return Ok(made);
+            }
+            Err(e) if !e.is_transient() => return Err(e),
+            Err(e) => e,
+        };
+        // Signed in, the call may have reached 1Password before it failed;
+        // a rate limit made nothing.
+        let attempted =
+            matches!(self.session, Session::In(_)) && !matches!(why, Error::RateLimited(_));
+        let log = self.log(true)?.expect("created");
+        let mut made = Vec::new();
+        for t in templates {
+            let (stream, id) = Log::new_local();
+            let op = Op::Create {
+                params: t.clone(),
+                attempted,
+            };
+            log.write(stream, &id, op)?;
+            made.push(created(&id, t));
+        }
+        for i in &made {
+            self.waits(&why, "create", &i.title);
+        }
+        self.view = None;
         Ok(made)
     }
 
-    /// `Client::edit`; the item the edit answered is the Copy's.
+    /// `Client::edit`; the item the edit answered is the Copy's. When the
+    /// vault cannot be reached, or the item has writes pending, the edit
+    /// waits as what it changes of the item as read now, and is answered
+    /// at once with that item as a read shows it.
     pub fn edit(&mut self, id: &str, template: &ItemParams) -> Result<Item, Error> {
-        let item = self.call(|c| c.edit(id, template))?;
-        self.keep(std::slice::from_ref(&item))?;
+        let why = if self.waiting(id)? {
+            None
+        } else {
+            match self.call(|c| c.edit(id, template)) {
+                Ok(item) => {
+                    self.keep(std::slice::from_ref(&item))?;
+                    return Ok(item);
+                }
+                Err(e) if !e.is_transient() => return Err(e),
+                Err(e) => Some(e),
+            }
+        };
+        let [base] = self.bases(&[id], why.as_ref())?;
+        let change = Change::between(&base, template);
+        let mut item = base.clone();
+        change.apply(&mut item);
+        let op = Op::Edit {
+            change,
+            base_version: base.version,
+        };
+        self.queue(id, op, &base.title, why.as_ref())?;
         Ok(item)
     }
 
-    /// `Client::archive_all`; each leaves the Copy.
+    /// `Client::archive_all`; each leaves the Copy, or waits as a pending
+    /// archive as `edit` does.
     pub fn archive_all(&mut self, ids: &[&str]) -> Result<(), Error> {
-        self.call(|c| c.archive_all(ids))?;
-        self.drop_ids(ids)
+        self.remove(ids, true)
     }
 
-    /// `Client::delete_all`; each leaves the Copy.
+    /// `Client::delete_all`; each leaves the Copy, or waits as a pending
+    /// delete as `edit` does.
     pub fn delete_all(&mut self, ids: &[&str]) -> Result<(), Error> {
-        self.call(|c| c.delete_all(ids))?;
-        self.drop_ids(ids)
+        self.remove(ids, false)
+    }
+
+    fn remove(&mut self, ids: &[&str], archive: bool) -> Result<(), Error> {
+        let mut later = Vec::new();
+        let mut now = Vec::new();
+        for id in ids {
+            if self.waiting(id)? {
+                later.push(*id);
+            } else {
+                now.push(*id);
+            }
+        }
+        let mut why = None;
+        if !now.is_empty() {
+            match self.call(|c| match archive {
+                true => c.archive_all(&now),
+                false => c.delete_all(&now),
+            }) {
+                Ok(()) => self.drop_ids(&now)?,
+                Err(e) if !e.is_transient() => return Err(e),
+                Err(e) => {
+                    later.extend(now);
+                    why = Some(e);
+                }
+            }
+        }
+        let bases: Vec<Item> = later
+            .iter()
+            .map(|id| self.bases(&[*id], why.as_ref()).map(|[b]| b))
+            .collect::<Result<_, _>>()?;
+        for (id, base) in later.iter().zip(bases) {
+            let base_version = base.version;
+            let op = match archive {
+                true => Op::Archive { base_version },
+                false => Op::Delete { base_version },
+            };
+            self.queue(id, op, &base.title, why.as_ref())?;
+        }
+        Ok(())
+    }
+
+    /// The items `ids` as a read shows them now, for a write to wait on;
+    /// one the Copy does not hold cannot wait: the error the vault gave,
+    /// else `NoItem`.
+    fn bases<const N: usize>(
+        &mut self,
+        ids: &[&str; N],
+        why: Option<&Error>,
+    ) -> Result<[Item; N], Error> {
+        let view = self.view()?;
+        let mut found = Vec::with_capacity(N);
+        for id in ids {
+            let id = Log::vault_id_of(id, &view.ids);
+            match view.items.get(id) {
+                Some(i) => found.push(i.clone()),
+                None => return Err(why.cloned().unwrap_or_else(|| Error::NoItem(id.into()))),
+            }
+        }
+        Ok(found
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("one per id")))
+    }
+
+    /// Whether item `id` has writes pending: a write on it waits behind them.
+    fn waiting(&mut self, id: &str) -> Result<bool, Error> {
+        if self.log.is_none() && !self.log_path.exists() {
+            return Ok(false);
+        }
+        let view = self.view()?;
+        let stream = Log::stream_of(id, &view.ids);
+        Ok(view
+            .pending
+            .iter()
+            .any(|p| Log::stream_of(&p.id, &view.ids) == stream))
+    }
+
+    /// Records `op` on item `id` as pending.
+    fn queue(&mut self, id: &str, op: Op, title: &str, why: Option<&Error>) -> Result<(), Error> {
+        let ids = self.view()?.ids.clone();
+        let name = op.name();
+        let log = self.log(true)?.expect("created");
+        log.write(Log::stream_of(id, &ids), id, op)?;
+        self.view = None;
+        let why = why.map_or_else(|| "a write before it waits".into(), Error::to_string);
+        self.waits_for(&why, name, title);
+        Ok(())
+    }
+
+    fn waits(&mut self, why: &Error, op: &str, title: &str) {
+        self.waits_for(&why.to_string(), op, title);
+    }
+
+    fn waits_for(&mut self, why: &str, op: &str, title: &str) {
+        let w = format!(
+            "1Password could not take the {op} of `{title}` now ({why}); it waits in `{}` for the next Sync",
+            self.log_path.display()
+        );
+        warn(&mut self.write_warnings, w);
+    }
+
+    /// The pending writes, opened if their file is there, or if `create`.
+    fn log(&mut self, create: bool) -> Result<Option<&Log>, Error> {
+        if self.log.is_none() && (create || self.log_path.exists()) {
+            self.log = Some(Log::open(&self.log_path, self.log_key)?);
+        }
+        Ok(self.log.as_ref())
+    }
+
+    /// The Copy with its pending writes applied.
+    fn view(&mut self) -> Result<&View, Error> {
+        if self.view.is_none() {
+            let reading = match self.log(false)? {
+                Some(log) => log.read()?,
+                None => Reading::default(),
+            };
+            self.view = Some(view(&self.held.items, reading));
+        }
+        Ok(self.view.as_ref().expect("built"))
+    }
+
+    /// Pushes the pending writes due, if there are any: a Sync's last step.
+    fn push(&mut self) -> Result<(), Error> {
+        if self.log(false)?.is_none() {
+            return Ok(());
+        }
+        let Some(log) = &self.log else {
+            return Ok(());
+        };
+        let mut taken: BTreeSet<String> = log.read()?.ids.into_keys().collect();
+        let mut p = Pusher {
+            session: &mut self.session,
+            vault_id: &mut self.held.vault_id,
+            items: &mut self.held.items,
+            tag: &self.tag,
+            warnings: &mut self.write_warnings,
+        };
+        let pushed = log.push(|s, op| p.push(s, op, &mut taken));
+        self.view = None;
+        pushed
     }
 
     /// What a write answered, kept with no read back; an item without the
     /// tag is not the Copy's, as a Sync would find.
     fn keep(&mut self, written: &[Item]) -> Result<(), Error> {
         for i in written {
-            if i.tags.contains(&self.tag) {
-                self.held.items.insert(i.id.clone(), i.clone());
-            } else {
-                self.held.items.remove(&i.id);
-            }
+            keep(&mut self.held.items, &self.tag, i.clone());
         }
+        self.view = None;
         self.save()
     }
 
@@ -257,17 +505,13 @@ impl<C: Core> Copy<C> {
         for id in ids {
             self.held.items.remove(*id);
         }
+        self.view = None;
         self.save()
     }
 
     /// `f` on the Client: `with_vault`.
     fn call<T>(&mut self, f: impl FnMut(&mut Client<C>) -> Result<T, Error>) -> Result<T, Error> {
-        with_vault(
-            &mut self.client,
-            &mut self.sign_in,
-            &mut self.held.vault_id,
-            f,
-        )
+        with_vault(&mut self.session, &mut self.held.vault_id, f)
     }
 
     /// Sealed to a file beside it, then renamed over it: whole, or not at
@@ -298,6 +542,160 @@ impl<C: Core> Copy<C> {
     }
 }
 
+/// `item` in `items` if it carries `tag`; else out of them.
+fn keep(items: &mut BTreeMap<String, Item>, tag: &str, item: Item) {
+    if item.tags.iter().any(|t| t == tag) {
+        items.insert(item.id.clone(), item);
+    } else {
+        items.remove(&item.id);
+    }
+}
+
+fn warn(warnings: &mut Vec<String>, w: String) {
+    eprintln!("warning: {w}");
+    warnings.push(w);
+}
+
+/// `held` with the pending operations of `reading` applied, in order.
+fn view(held: &BTreeMap<String, Item>, reading: Reading) -> View {
+    let mut items = held.clone();
+    let mut pending = Vec::new();
+    for p in reading.ops {
+        let id = Log::vault_id_of(&p.id, &reading.ids).to_string();
+        let title = |items: &BTreeMap<String, Item>| {
+            items
+                .get(&id)
+                .map_or_else(|| id.clone(), |i| i.title.clone())
+        };
+        let before = title(&items);
+        match &p.op {
+            Op::Create { params, .. } => {
+                items.insert(id.clone(), created(&id, params));
+            }
+            Op::Edit { change, .. } => {
+                if let Some(i) = items.get_mut(&id) {
+                    change.apply(i);
+                }
+            }
+            Op::Archive { .. } | Op::Delete { .. } => {
+                items.remove(&id);
+            }
+        }
+        pending.push(PendingWrite {
+            title: items.get(&id).map_or(before, |i| i.title.clone()),
+            id,
+            write: p.op.name(),
+        });
+    }
+    View {
+        items,
+        pending,
+        ids: reading.ids,
+    }
+}
+
+/// A Sync's push of one pending operation at a time, on the items it found.
+struct Pusher<'a, C: Core> {
+    session: &'a mut Session<C>,
+    vault_id: &'a mut Option<String>,
+    items: &'a mut BTreeMap<String, Item>,
+    tag: &'a str,
+    warnings: &'a mut Vec<String>,
+}
+
+impl<C: Core> Pusher<'_, C> {
+    /// Replays `p` on the vault's current item. A create that may have been
+    /// made already is first looked for (title and tag, an item no other
+    /// create took, ids in `taken`): found, it is taken, never made twice.
+    fn push(&mut self, s: &Stream, p: &Pending, taken: &mut BTreeSet<String>) -> Pushed {
+        let Some(id) = s.vault_id.clone() else {
+            let Op::Create { params, .. } = &p.op else {
+                return self.refused(p, &p.id, "its create was refused".into());
+            };
+            let tag = self.tag;
+            let found = p.attempted().then(|| {
+                self.items.values().find(|i| {
+                    i.title == params.title
+                        && i.tags.iter().any(|t| t == tag)
+                        && !taken.contains(&i.id)
+                })
+            });
+            if let Some(Some(i)) = found {
+                taken.insert(i.id.clone());
+                return Pushed::Done(Some(i.id.clone()));
+            }
+            let made = with_vault(self.session, self.vault_id, |c| {
+                c.create_all(std::slice::from_ref(params))
+            });
+            return match made.map(|mut m| m.remove(0)) {
+                Ok(item) => {
+                    let id = item.id.clone();
+                    taken.insert(id.clone());
+                    keep(self.items, self.tag, item);
+                    Pushed::Done(Some(id))
+                }
+                Err(e) => self.verdict(p, &params.title, e),
+            };
+        };
+        let Some(current) = self.items.get(&id).cloned() else {
+            return match &p.op {
+                // Gone already: what a removal asks.
+                Op::Archive { .. } | Op::Delete { .. } => Pushed::Done(None),
+                _ => self.refused(p, &id, Error::NoItem(id.clone()).to_string()),
+            };
+        };
+        let title = current.title.clone();
+        let answer = match &p.op {
+            Op::Edit { change, .. } => {
+                let mut item = current;
+                let overwrote = change.apply(&mut item);
+                with_vault(self.session, self.vault_id, |c| c.put(&item)).map(|put| {
+                    if !overwrote.is_empty() {
+                        let w = format!(
+                            "the pending edit of `{title}` overwrote {} changed in 1Password since it was made",
+                            overwrote.join(", ")
+                        );
+                        warn(self.warnings, w);
+                    }
+                    keep(self.items, self.tag, put);
+                })
+            }
+            Op::Archive { .. } => {
+                with_vault(self.session, self.vault_id, |c| c.archive_all(&[&id]))
+            }
+            Op::Delete { .. } => with_vault(self.session, self.vault_id, |c| c.delete_all(&[&id])),
+            Op::Create { .. } => Ok(()),
+        };
+        match answer {
+            Ok(()) => {
+                if matches!(p.op, Op::Archive { .. } | Op::Delete { .. }) {
+                    self.items.remove(&id);
+                }
+                Pushed::Done(None)
+            }
+            Err(e) => self.verdict(p, &title, e),
+        }
+    }
+
+    /// A failed push: it waits while the vault cannot be reached; any other
+    /// answer is the vault's no, and drops it with a warning.
+    fn verdict(&mut self, p: &Pending, title: &str, e: Error) -> Pushed {
+        if e.is_transient() {
+            return Pushed::Waits(e.to_string());
+        }
+        self.refused(p, title, e.to_string())
+    }
+
+    fn refused(&mut self, p: &Pending, title: &str, why: String) -> Pushed {
+        let w = format!(
+            "1Password refused the pending {} of `{title}`, which is dropped: {why}",
+            p.op.name()
+        );
+        warn(self.warnings, w);
+        Pushed::Refused(why)
+    }
+}
+
 /// Seconds since the Unix epoch; 0 before it.
 fn now() -> u64 {
     SystemTime::now()
@@ -318,22 +716,31 @@ fn age(secs: u64) -> String {
 
 /// `f` on the Client, signed in on first need to the vault id the Copy
 /// remembers (`vault_id`), which then names the vault the Client is on. A
+/// sign-in that failed is not tried again: each call answers its error. A
 /// failure of `f` on a remembered id finds the vault again (one
 /// `VaultsList`): an id that changed retries `f` once, an unchanged one
 /// leaves the failure as it was. A rate limit is not a reason to look.
 /// Free of `Copy` so `f` may borrow the Copy's items while the Client is.
 fn with_vault<C: Core, T>(
-    client: &mut Option<Client<C>>,
-    sign_in: &mut Option<SignIn<C>>,
+    session: &mut Session<C>,
     vault_id: &mut Option<String>,
     mut f: impl FnMut(&mut Client<C>) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    if let Some(sign_in) = sign_in.take() {
-        *client = Some(sign_in(vault_id.as_deref())?);
+    if matches!(session, Session::Out(_)) {
+        let placeholder = Session::Refused(Error::Failed(String::new()));
+        let Session::Out(sign_in) = std::mem::replace(session, placeholder) else {
+            unreachable!("matched above")
+        };
+        *session = match sign_in(vault_id.as_deref()) {
+            Ok(c) => Session::In(c),
+            Err(e) => Session::Refused(e),
+        };
     }
-    let c = client
-        .as_mut()
-        .ok_or_else(|| Error::Failed("the sign-in failed before: open the Copy again".into()))?;
+    let c = match session {
+        Session::In(c) => c,
+        Session::Refused(e) => return Err(e.clone()),
+        Session::Out(_) => unreachable!("signed in above"),
+    };
     let answer = match f(c) {
         Err(Error::Failed(_)) if !c.found && c.find_vault()? => f(c),
         answer => answer,

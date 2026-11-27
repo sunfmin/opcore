@@ -20,6 +20,10 @@ graviola = "0.4"
 chacha20poly1305 = "0.11.0"
 hkdf = "0.13.0"
 sha2 = "0.11.1"
+# Pending writes (ADR 0003): factum's engine on its sealed file store, pure Rust; pollster drives its futures.
+factum = { git = "https://github.com/sunfmin/factum", rev = "967e309f24d85aedd644a34f27667e1536438560" }
+factum-sealed = { git = "https://github.com/sunfmin/factum", rev = "967e309f24d85aedd644a34f27667e1536438560" }
+pollster = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 # The Copy's owner-only access list, as optokens' token file (no C: raw-dylib).

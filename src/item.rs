@@ -63,8 +63,8 @@ pub struct ItemSection {
 
 /// What an item is made from: the SDK's `ItemCreateParams`, for a create
 /// or an edit, without the vault (the Client's).
-#[derive(Clone, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct ItemParams {
     pub category: Category,
     pub title: String,
