@@ -22,7 +22,10 @@ the SDK models them (`src/item.rs`, which also says how each reads in `op`).
 with its own name sealed at `path`: `items` and `find` answer from disk with
 no sign-in within `life`, a Sync (past it, or `sync`) is one list and one batch
 get of what changed, signed in to the vault id the Copy keeps (no vault
-lookup), and its writes keep what the vault answered. `others`
+lookup), and its writes keep what the vault answered.
+
+Past its Life, a read whose Sync fails answers from the Copy with a warning on stderr
+(`warning`), trying no Sync for one Life; `sync` and writes fail. `others`
 answers the vault's items without the tag that this process's last Sync
 listed (no field), kept in memory only, never on disk. `Sealer` is
 its seal (sesame's format), for a tool's own state.
