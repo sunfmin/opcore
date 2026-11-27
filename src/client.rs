@@ -22,6 +22,11 @@ pub enum Error {
     /// The Core answered what opcore cannot read: it may be newer than the
     /// code that reads it.
     OutOfDate(String),
+    /// The pending writes at this path (ADR 0003) were sealed with another
+    /// token: they are pushed only with that token. Reads leave them out,
+    /// with a warning; writes are refused until that token pushes them or
+    /// the file is moved aside, losing the writes that wait in it.
+    OtherToken(String),
     /// Anything else 1Password, the Core or the network answered.
     Failed(String),
 }
@@ -40,6 +45,12 @@ impl std::fmt::Display for Error {
                 f,
                 "the 1Password Core (SDK {SDK_VERSION}, sha256 {CORE_SHA256}) may be out of date: \
                  see UPGRADING.md ({why})"
+            ),
+            Error::OtherToken(path) => write!(
+                f,
+                "the pending writes `{path}` were sealed with another token: run with the \
+                 token that wrote them, whose next Sync pushes them, or move the file aside, \
+                 losing the writes that wait in it"
             ),
             Error::Failed(m) => f.write_str(m),
         }

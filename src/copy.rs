@@ -34,6 +34,10 @@ struct Held {
     /// The last Sync a read made, if it failed; gone at one that succeeds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failed: Option<Failed>,
+    /// A pushed create's local id to its vault id, and back, kept from the
+    /// pending writes, whose file goes once nothing waits in it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    ids: BTreeMap<String, String>,
 }
 
 /// A Sync that failed: when (seconds since the Unix epoch), and why, as the
@@ -90,6 +94,8 @@ pub struct Copy<C: Core = Wasm> {
     log: Option<Log>,
     /// Built at a read, dropped at any change.
     view: Option<View>,
+    /// The view left out pending writes another token sealed: why.
+    left_out: Option<String>,
     /// What this process's writes and pushes warned.
     write_warnings: Vec<String>,
 }
@@ -155,6 +161,7 @@ impl<C: Core> Copy<C> {
             log_key: sealed::key(token, &context),
             log: None,
             view: None,
+            left_out: None,
             write_warnings: Vec::new(),
         }
     }
@@ -163,6 +170,8 @@ impl<C: Core> Copy<C> {
     /// first if past its Life, or as held if that Sync fails (`warning`).
     pub fn items(&mut self) -> Result<Vec<&Item>, Error> {
         self.within_life()?;
+        self.view()?;
+        self.warn_left_out();
         Ok(self.view()?.items.values().collect())
     }
 
@@ -171,6 +180,8 @@ impl<C: Core> Copy<C> {
     /// Life, or as held if that Sync fails (`warning`).
     pub fn find(&mut self, query: &str) -> Result<Option<&Item>, Error> {
         self.within_life()?;
+        self.view()?;
+        self.warn_left_out();
         let view = self.view()?;
         let items = &view.items;
         let mapped = items.get(Log::vault_id_of(query, &view.ids));
@@ -197,7 +208,9 @@ impl<C: Core> Copy<C> {
     /// Why the last `items` or `find` answered from the Copy as held, past
     /// its Life, which it also wrote to stderr: the Sync failed (now, or
     /// within one Life before, when it is not tried again). Names the
-    /// failure and the Copy's age, never a value. `None`, a current answer.
+    /// failure and the Copy's age, never a value. Or, as well, that it left
+    /// out the pending writes another token sealed, naming their file
+    /// (`Error::OtherToken`). `None`, a current answer.
     pub fn warning(&self) -> Option<&str> {
         self.warning.as_deref()
     }
@@ -208,6 +221,19 @@ impl<C: Core> Copy<C> {
     /// vault since it was made. Names items and fields, never a value.
     pub fn write_warnings(&self) -> &[String] {
         &self.write_warnings
+    }
+
+    /// The warning that the view left out another token's pending writes,
+    /// added to `warning` and written to stderr.
+    fn warn_left_out(&mut self) {
+        let Some(w) = &self.left_out else {
+            return;
+        };
+        eprintln!("warning: {w}");
+        self.warning = Some(match self.warning.take() {
+            Some(before) => format!("{before}; {w}"),
+            None => w.clone(),
+        });
     }
 
     /// Past its Life, a Sync; one that fails leaves the Copy as held, with
@@ -281,6 +307,7 @@ impl<C: Core> Copy<C> {
     /// cannot be reached, each waits as a pending create and is answered at
     /// once with a local id.
     pub fn create_all(&mut self, templates: &[ItemParams]) -> Result<Vec<Item>, Error> {
+        self.writable()?;
         let why = match self.call(|c| c.create_all(templates)) {
             Ok(made) => {
                 self.keep(&made)?;
@@ -311,6 +338,7 @@ impl<C: Core> Copy<C> {
     /// waits as what it changes of the item as read now, and is answered
     /// at once with that item as a read shows it.
     pub fn edit(&mut self, id: &str, template: &ItemParams) -> Result<Item, Error> {
+        self.writable()?;
         let why = if self.waiting(id)? {
             None
         } else {
@@ -348,6 +376,7 @@ impl<C: Core> Copy<C> {
     }
 
     fn remove(&mut self, ids: &[&str], archive: bool) -> Result<(), Error> {
+        self.writable()?;
         let mut later = Vec::new();
         let mut now = Vec::new();
         for id in ids {
@@ -384,6 +413,13 @@ impl<C: Core> Copy<C> {
             self.queue(id, op, &base.title, why.as_ref())?;
         }
         Ok(())
+    }
+
+    /// A write is refused, calling nothing, while pending writes another
+    /// token sealed are beside the Copy (`Error::OtherToken`): it could
+    /// not wait behind them, and their push would overwrite it.
+    fn writable(&mut self) -> Result<(), Error> {
+        self.log(false).map(drop)
     }
 
     /// Item `id` as a read shows it now, for a write to wait on; one the
@@ -435,18 +471,31 @@ impl<C: Core> Copy<C> {
     /// The Copy with its pending writes applied.
     fn view(&mut self) -> Result<&View, Error> {
         if self.view.is_none() {
-            let reading = match self.log(false)? {
-                Some(log) => log.read()?,
-                None => Reading::default(),
+            self.left_out = None;
+            let reading = match self.log(false) {
+                Ok(Some(log)) => log.read()?,
+                Ok(None) => Reading::default(),
+                Err(e @ Error::OtherToken(_)) => {
+                    self.left_out = Some(format!("{e}; this answer leaves them out"));
+                    Reading::default()
+                }
+                Err(e) => return Err(e),
             };
+            let mut reading = reading;
+            reading.ids.extend(self.held.ids.clone());
             self.view = Some(view(&self.held.items, reading));
         }
         Ok(self.view.as_ref().expect("built"))
     }
 
     /// Pushes the pending writes due, if there are any: a Sync's last step.
+    /// Their file goes when none is left. Another token's are not pushed:
+    /// reads warn of them.
     fn push(&mut self) -> Result<(), Error> {
-        self.log(false)?;
+        match self.log(false) {
+            Err(Error::OtherToken(_)) => return Ok(()),
+            opened => opened?,
+        };
         // Out while it runs, so the replay may use the Copy whole.
         let Some(log) = self.log.take() else {
             return Ok(());
@@ -455,9 +504,18 @@ impl<C: Core> Copy<C> {
             let mut taken: BTreeSet<String> = r.ids.into_keys().collect();
             log.push(|s, op| self.replay(s, op, &mut taken))
         });
-        self.log = Some(log);
         self.view = None;
-        pushed
+        match pushed.and_then(|()| log.read()) {
+            Ok(r) => {
+                self.held.ids.extend(r.ids);
+                self.log = log.retire()?;
+                Ok(())
+            }
+            Err(e) => {
+                self.log = Some(log);
+                Err(e)
+            }
+        }
     }
 
     /// What a write answered, kept with no read back; an item without the

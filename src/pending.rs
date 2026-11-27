@@ -25,6 +25,7 @@ use factum_sealed::SealedStore;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -35,6 +36,8 @@ const PROJECTION: &str = "pending";
 const LOCAL: &str = "local-";
 /// How long a push holds its task before another process may take it over.
 const LEASE_MS: i64 = 300_000;
+/// How factum-sealed refuses a key that did not seal its file.
+const WRONG_KEY: &str = "the key does not open this file";
 /// The streams of vault ids: `UUIDv5(NAMESPACE, id)`.
 const NAMESPACE: Uuid = Uuid::from_u128(0x6f70_636f_7265_4974_656d_5374_7265_616d);
 
@@ -330,6 +333,7 @@ pub(crate) enum Pushed {
 /// The pending writes of one Copy, in the sealed file at `path`.
 pub(crate) struct Log {
     path: PathBuf,
+    key: [u8; 32],
     engine: Engine<SealedStore>,
     /// This process's name in the leases it takes.
     holder: String,
@@ -345,14 +349,17 @@ pub(crate) struct Reading {
 }
 
 impl Log {
-    /// The file `path`, opened with `key`, created if missing. One that will
-    /// not open (another token, damage, a newer format) is an error naming
-    /// it, and is left as it is.
+    /// The file `path`, opened with `key`, created if missing. One another
+    /// token sealed is `Error::OtherToken`; one that will not open otherwise
+    /// (damage, a newer format) is an error naming it. Either is left as it is.
     pub(crate) fn open(path: &Path, key: [u8; 32]) -> Result<Log, Error> {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(|e| fail(path, e))?;
         }
-        let store = SealedStore::open(path, key).map_err(|e| fail(path, e))?;
+        let store = SealedStore::open(path, key).map_err(|e| match e.to_string() {
+            m if m.contains(WRONG_KEY) => Error::OtherToken(path.display().to_string()),
+            m => fail(path, m),
+        })?;
         let retry = RetryPolicy {
             attempts: u32::MAX,
             backoff_ms: 1_000,
@@ -378,6 +385,7 @@ impl Log {
         );
         Ok(Log {
             path: path.to_path_buf(),
+            key,
             engine,
             holder,
         })
@@ -436,6 +444,49 @@ impl Log {
             .map(|(k, row)| (k, row["id"].as_str().unwrap_or_default().to_string()))
             .collect();
         Ok(Reading { ops, ids })
+    }
+
+    /// This log back while it holds pending operations; else none, and its
+    /// file is removed, so a token that did not seal it has nothing to open.
+    /// The file stays if a process wrote to it, or compacted it, between
+    /// this read and the removal (the next Sync tries again), or if it
+    /// cannot be removed: either way it holds nothing that waits.
+    pub(crate) fn retire(self) -> Result<Option<Log>, Error> {
+        if !self.read()?.ops.is_empty() {
+            return Ok(Some(self));
+        }
+        let (path, key) = (self.path.clone(), self.key);
+        // Closed first: a lock this process holds on the file stops its own.
+        drop(self);
+        let lock = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(sibling(&path, ".lock"));
+        let Ok(lock) = lock else {
+            return Ok(None);
+        };
+        // Under the lock every write takes, the file is whole.
+        let locked = |f: &mut dyn FnMut()| {
+            if lock.lock().is_ok() {
+                f();
+                let _ = lock.unlock();
+            }
+        };
+        let mut seen = None;
+        locked(&mut || seen = std::fs::read(&path).ok());
+        let empty = Log::open(&path, key)
+            .and_then(|log| log.read())
+            .is_ok_and(|r| r.ops.is_empty());
+        if let Some(seen) = seen.filter(|_| empty) {
+            locked(&mut || {
+                if std::fs::read(&path).is_ok_and(|now| now == seen) {
+                    let _ = std::fs::remove_file(&path);
+                }
+            });
+        }
+        Ok(None)
     }
 
     /// Pushes every due operation, a stream at a time, each by `push`, given
@@ -529,6 +580,13 @@ impl Log {
     fn run<T>(&self, f: impl Future<Output = Result<T, factum::Error>>) -> Result<T, Error> {
         pollster::block_on(f).map_err(|e| fail(&self.path, e))
     }
+}
+
+/// `<path><suffix>`, beside it: factum-sealed's lock is `<file>.lock`.
+fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
 }
 
 fn fail(path: &Path, e: impl std::fmt::Display) -> Error {

@@ -386,7 +386,7 @@ fn two_processes_syncing_at_once_push_each_operation_once() {
 }
 
 #[test]
-fn a_pending_store_that_will_not_open_is_an_error_and_is_left_as_it_is() {
+fn a_damaged_pending_store_is_an_error_and_is_left_as_it_is() {
     let (stand, d) = (Stand::default(), dir("unopened"));
     let path = d.join("copy");
     let ids = three(&stand, &path);
@@ -396,11 +396,6 @@ fn a_pending_store_that_will_not_open_is_an_error_and_is_left_as_it_is() {
         .unwrap();
     let file = d.join("copy.pending");
     let before = std::fs::read(&file).unwrap();
-
-    let mut other = Copy::with_core(stand.clone(), &path, OTHER_TOKEN, "scratch", TOOL, HOUR);
-    let e = other.items().err().unwrap().to_string();
-    assert!(e.contains("copy.pending"), "{e}");
-    assert_eq!(std::fs::read(&file).unwrap(), before);
 
     let mut damaged = before.clone();
     let at = damaged.len() / 2;
@@ -534,4 +529,90 @@ fn a_write_by_the_vault_id_of_a_pushed_create_waits_on_that_item() {
         (d.id.as_str(), d.fields[0].value.as_str()),
         (made.as_str(), "VALUE-D2")
     );
+}
+
+fn other(stand: &Stand, path: &Path) -> Copy<Stand> {
+    Copy::with_core(stand.clone(), path, OTHER_TOKEN, "scratch", TOOL, HOUR)
+}
+
+#[test]
+fn once_a_sync_pushed_every_write_another_token_reads_with_no_error_and_no_warning() {
+    let (stand, d) = (Stand::default(), dir("pushed-other"));
+    let path = d.join("copy");
+    let ids = three(&stand, &path);
+    let mut c = open(&stand, &path, HOUR);
+    rate(&stand);
+    c.edit(&ids[0], &template("a", "VALUE-A2", "VALUE-AG"))
+        .unwrap();
+    assert!(d.join("copy.pending").exists());
+    let mut next = open(&stand, &path, STALE);
+    assert_eq!(titles(&mut next), ["a", "b", "c"]);
+    assert!(next.pending().unwrap().is_empty());
+    assert!(!d.join("copy.pending").exists(), "nothing pending, no file");
+
+    let mut rotated = other(&stand, &path);
+    assert_eq!(titles(&mut rotated), ["a", "b", "c"]);
+    assert_eq!(rotated.warning(), None);
+    assert_eq!(
+        rotated.find("a").unwrap().unwrap().fields[0].value,
+        "VALUE-A2"
+    );
+    // A write that waits after it makes the file again.
+    rate(&stand);
+    rotated
+        .edit(&ids[1], &template("b", "VALUE-B2", "VALUE-BG"))
+        .unwrap();
+    assert_eq!(pending(&mut rotated), [("b".to_string(), "edit")]);
+}
+
+#[test]
+fn writes_another_token_sealed_are_left_out_of_reads_with_a_warning_and_refuse_writes() {
+    let (stand, d) = (Stand::default(), dir("sealed-other"));
+    let path = d.join("copy");
+    let ids = three(&stand, &path);
+    let mut c = open(&stand, &path, HOUR);
+    rate(&stand);
+    c.edit(&ids[0], &template("a", "VALUE-A2", "VALUE-AG"))
+        .unwrap();
+    let file = d.join("copy.pending");
+    let before = std::fs::read(&file).unwrap();
+
+    let mut rotated = other(&stand, &path);
+    assert_eq!(titles(&mut rotated), ["a", "b", "c"]);
+    let w = rotated.warning().unwrap().to_string();
+    assert!(
+        w.contains("copy.pending") && w.contains("another token"),
+        "{w}"
+    );
+    let a = rotated.find("a").unwrap().unwrap();
+    assert_eq!(a.fields[0].value, "VALUE-A", "the waiting edit not applied");
+    assert!(rotated.find("a").is_ok() && rotated.warning().is_some());
+    assert!(rotated.pending().unwrap().is_empty());
+
+    stand.calls();
+    let e = rotated
+        .edit(&ids[1], &template("b", "VALUE-B2", "VALUE-BG"))
+        .unwrap_err();
+    assert!(
+        matches!(&e, Error::OtherToken(f) if f.contains("copy.pending")),
+        "{e:?}"
+    );
+    assert!(!e.is_transient());
+    let e = rotated
+        .create_all(&[template("d", "VALUE-D", "VALUE-DG")])
+        .unwrap_err();
+    assert!(matches!(e, Error::OtherToken(_)), "{e:?}");
+    assert!(matches!(
+        rotated.delete_all(&[&ids[2]]),
+        Err(Error::OtherToken(_))
+    ));
+    assert!(stand.calls().is_empty(), "a refused write calls nothing");
+    assert_eq!(count(&stand, "c"), 1);
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+
+    // The token that sealed it still pushes it.
+    let mut sealer = open(&stand, &path, STALE);
+    assert_eq!(titles(&mut sealer), ["a", "b", "c"]);
+    assert_eq!(in_vault(&stand, &ids[0], 0), "VALUE-A2");
+    assert!(!file.exists());
 }
