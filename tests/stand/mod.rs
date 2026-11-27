@@ -1,7 +1,7 @@
 //! A stand-in Core: a vault in memory behind the `Core` seam, answering as
 //! the Core v0.4.1 does and recording each method called. No network.
 #![allow(dead_code)] // each test file uses its own part
-use opcore::core::{Core, Failure};
+use opcore::core::{BATCH_MOST, Core, Failure};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -40,6 +40,16 @@ impl Stand {
         i["version"] = n.into();
         i["updatedAt"] = format!("t{n}").into();
         i["fields"][0]["value"] = value.into();
+    }
+
+    /// The Core's refusal of a batch of more than `BATCH_MOST` ids, as it
+    /// words it for `verb` ("retrieve", "delete").
+    fn too_many(verb: &str) -> Failure {
+        let m = format!(
+            "invalid user input: encountered the following errors: \
+             you can only {verb} up to {BATCH_MOST} items at once"
+        );
+        Failure::Error(json!({"name": "InvalidConfiguration", "message": m}).to_string())
     }
 
     fn item(v: &Vault, id: &str) -> Option<Value> {
@@ -100,6 +110,9 @@ impl Core for Stand {
                     .iter()
                     .map(|i| i.as_str().unwrap().to_string())
                     .collect();
+                if ids.len() > BATCH_MOST {
+                    return Err(Stand::too_many("retrieve"));
+                }
                 let each: Vec<Value> = ids
                     .iter()
                     .map(|id| match Stand::item(&v, id) {
@@ -169,6 +182,9 @@ impl Core for Stand {
                     .iter()
                     .map(|i| i.as_str().unwrap().into())
                     .collect();
+                if ids.len() > BATCH_MOST {
+                    return Err(Stand::too_many("delete"));
+                }
                 if ids.iter().any(|id| v.archived.contains(id)) {
                     let e = json!({"name": "Unknown", "message": "item is not in an active state"});
                     return Err(Failure::Error(e.to_string()));

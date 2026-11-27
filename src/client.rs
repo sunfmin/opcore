@@ -1,8 +1,11 @@
 //! A Client: one signed-in session of the Core on one vault, and the item
 //! calls that spend the least of the Budget (ADR 0001): a listing is one
 //! `ItemsList`, any read one `ItemsGetAll`, a create or delete of many one
-//! batch call, and what a write answers is returned, never read back.
-use crate::core::{CORE_SHA256, Core, Failure, SDK_VERSION, Wasm, client_config, invocation};
+//! batch call (per `BATCH_MOST` ids, the most the Core takes), and what a
+//! write answers is returned, never read back.
+use crate::core::{
+    BATCH_MOST, CORE_SHA256, Core, Failure, SDK_VERSION, Wasm, client_config, invocation,
+};
 use crate::item::{Item, ItemParams, Listed};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -137,12 +140,18 @@ impl<C: Core> Client<C> {
         self.call("ItemsList", params, &[])
     }
 
-    /// The items `ids`, in their order: one `ItemsGetAll`, no read. Any id
-    /// the vault lacks fails the whole call with `NoItem`.
+    /// The items `ids`, in their order: one `ItemsGetAll` per `BATCH_MOST`
+    /// ids, no read. Any id the vault lacks fails the whole call with `NoItem`.
     pub fn get_all(&mut self, ids: &[&str]) -> Result<Vec<Item>, Error> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
+        let mut items = Vec::with_capacity(ids.len());
+        for batch in ids.chunks(BATCH_MOST) {
+            items.extend(self.get_batch(batch)?);
         }
+        Ok(items)
+    }
+
+    /// One `ItemsGetAll` of at most `BATCH_MOST` ids.
+    fn get_batch(&mut self, ids: &[&str]) -> Result<Vec<Item>, Error> {
         let params = json!({ "vault_id": self.vault_id, "item_ids": ids });
         let b: Batch<Vec<Each<Item>>> = self.call("ItemsGetAll", params, &[])?;
         let answers = b.individual_responses;
@@ -252,13 +261,19 @@ impl<C: Core> Client<C> {
         Ok(())
     }
 
-    /// Deletes each item for good: one `ItemsDeleteAll`. The Core refuses
-    /// that whole batch when an item of it is archived; then each is deleted
-    /// by its own `ItemsDelete`, which takes an archived one.
+    /// Deletes each item for good: one `ItemsDeleteAll` per `BATCH_MOST`
+    /// ids. The Core refuses a whole batch when an item of it is archived;
+    /// then each of that batch is deleted by its own `ItemsDelete`, which
+    /// takes an archived one.
     pub fn delete_all(&mut self, ids: &[&str]) -> Result<(), Error> {
-        if ids.is_empty() {
-            return Ok(());
+        for batch in ids.chunks(BATCH_MOST) {
+            self.delete_batch(batch)?;
         }
+        Ok(())
+    }
+
+    /// One `ItemsDeleteAll` of at most `BATCH_MOST` ids.
+    fn delete_batch(&mut self, ids: &[&str]) -> Result<(), Error> {
         let params = json!({ "vault_id": self.vault_id, "item_ids": ids });
         let b: Batch<std::collections::BTreeMap<String, Each<Value>>> =
             match self.call("ItemsDeleteAll", params, &[]) {

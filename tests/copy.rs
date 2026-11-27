@@ -258,3 +258,31 @@ fn a_sync_of_a_vault_the_service_account_does_not_see_answers_no_vault() {
     assert_eq!(c.sync(), Err(opcore::Error::NoVault("nope".into())));
     assert_eq!(stand.calls(), ["init_client", "VaultsList"]);
 }
+
+#[test]
+fn a_cold_sync_of_82_items_gets_them_in_batches_of_50() {
+    let (stand, path) = (Stand::default(), dir("cold-82").join("copy"));
+    let made = {
+        let mut c = open(&stand, &path, HOUR);
+        let t: Vec<ItemParams> = (0..82)
+            .map(|i| template(&format!("i{i:02}"), "VALUE"))
+            .collect();
+        c.create_all(&t).unwrap()
+    };
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    stand.calls();
+    let mut c = open(&stand, &path, STALE);
+    assert_eq!(titles(&mut c).len(), 82);
+    assert_eq!(
+        stand.calls(),
+        [
+            "init_client",
+            "VaultsList",
+            "ItemsList",
+            "ItemsGetAll",
+            "ItemsGetAll"
+        ]
+    );
+    assert_eq!(c.find(&made[81].id).unwrap().unwrap().title, "i81");
+}

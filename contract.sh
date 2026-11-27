@@ -1,7 +1,7 @@
 #!/bin/sh
 # The contract with real 1Password, run by hand, never in the gate (ADR 0001):
 # signs in to the vault sesame-scratch with OP_SERVICE_ACCOUNT_TOKEN, then
-# create_all(3), list, get_all, edit, archive_all, delete_all, list again
+# create_all(51), list, get_all, edit, archive_all, delete_all, list again
 # (examples/contract.rs checks each answer). For each step: its wall time and
 # the token's read and write deltas from `op service-account ratelimit`.
 # It reads the item opcore wrote with `op item get` and checks it is what op
