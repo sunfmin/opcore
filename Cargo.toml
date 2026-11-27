@@ -16,3 +16,11 @@ webpki-roots = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 graviola = "0.4"
+# The seal, as sesame's (pure Rust, ADR 0002).
+chacha20poly1305 = "0.11.0"
+hkdf = "0.13.0"
+sha2 = "0.11.1"
+
+[target.'cfg(windows)'.dependencies]
+# The Copy's owner-only access list, as optokens' token file (no C: raw-dylib).
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }

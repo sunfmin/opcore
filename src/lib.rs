@@ -5,12 +5,19 @@
 //! `Client::sign_in` signs in with a service account token; its calls
 //! list, read, create, edit, archive and delete items, spending the least of
 //! the Budget. Items are the SDK's model (`Item`), whose correspondence to
-//! `op`'s JSON is on `item`.
+//! `op`'s JSON is on `item`. `Copy::open` keeps a tool's items sealed on
+//! disk and answers them with no sign-in within its Life; `Sealer` is its
+//! seal, offered for a tool's own state.
 mod client;
+mod copy;
 pub mod core;
 mod http;
 pub mod item;
 mod kernel;
+mod private;
+mod sealed;
 
 pub use client::{Client, Error};
+pub use copy::Copy;
 pub use item::{Category, FieldType, Item, ItemField, ItemParams, ItemSection, Listed};
+pub use sealed::Sealer;
