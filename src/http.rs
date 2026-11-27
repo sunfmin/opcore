@@ -319,6 +319,11 @@ mod tests {
         assert_eq!((r.body.as_slice(), keep), (&b"all"[..], false));
         let (r, keep) = answer("HTTP/1.1 204 No Content\r\n\r\n");
         assert_eq!((r.body.len(), keep), (0, true));
+        // A 304 or a 1xx has no body, whatever its headers say.
+        for head in ["304 Not Modified", "100 Continue"] {
+            let (r, keep) = answer(&format!("HTTP/1.1 {head}\r\n\r\nNEXT"));
+            assert_eq!((r.body.len(), keep), (0, true), "{head}");
+        }
         assert!(matches!(read_response(&mut &b""[..]), Err(Fresh::Stale)));
         assert!(read_response(&mut &b"HTTP/1.1 200\r\nContent-Length: 9\r\n\r\nab"[..]).is_err());
     }
