@@ -18,8 +18,9 @@ use crate::change::Change;
 use crate::client::Error;
 use crate::item::ItemParams;
 use factum::{
-    Aggregate, By, Command, Decision, Engine, Event, Instant, Model, Next, Process, Progress,
-    Projection, Rejection, RetryPolicy, RowOp, StreamId, SystemClock, Table, TaskType, Uuid, Value,
+    Aggregate, By, ClaimedTask, Command, Decision, Engine, Event, Instant, Model, Next, Process,
+    Progress, Projection, Rejection, RetryPolicy, RowOp, StreamId, SystemClock, Table, TaskType,
+    Uuid, Value,
 };
 use factum_sealed::SealedStore;
 use serde::{Deserialize, Serialize};
@@ -503,11 +504,10 @@ impl Log {
             let mut renewed = std::time::Instant::now();
             while !held.is_empty() {
                 let mut round = Vec::new();
-                let mut done = Vec::new();
-                for (k, (_, stream)) in held.iter().enumerate() {
-                    let s = self.state(stream)?;
+                for (task, stream) in held {
+                    let s = self.state(&stream)?;
                     let Some(p) = s.pending.first() else {
-                        done.push((k, None));
+                        self.finish(&task, None)?;
                         continue;
                     };
                     if matches!(
@@ -519,31 +519,31 @@ impl Log {
                     ) {
                         self.mark(stream.id, ItemEvent::Attempted { n: p.n })?;
                     }
-                    round.push((k, s));
+                    round.push((task, stream, s));
                 }
-                if !round.is_empty() {
-                    let ops: Vec<(&Stream, &Pending)> =
-                        round.iter().map(|(_, s)| (s, &s.pending[0])).collect();
-                    let answers = push(&ops);
-                    assert_eq!(answers.len(), ops.len(), "an answer for each operation");
-                    for ((k, s), answer) in round.iter().zip(answers) {
-                        let n = s.pending[0].n;
-                        let event = match answer {
-                            Pushed::Done(id) => ItemEvent::Pushed { n, id },
-                            Pushed::Refused(why) => ItemEvent::Refused { n, why },
-                            Pushed::Waits(why) => {
-                                done.push((*k, Some(why)));
-                                continue;
-                            }
-                        };
-                        self.mark(held[*k].1.id, event)?;
-                    }
+                if round.is_empty() {
+                    break;
                 }
-                done.sort_by_key(|(k, _)| std::cmp::Reverse(*k));
-                for (k, waits) in done {
-                    let (task, _) = held.remove(k);
-                    let result = waits.map_or(Ok(Value::Null), Err);
-                    self.run(self.engine.finish_task(&task, result, &self.holder))?;
+                let answers = push(
+                    &round
+                        .iter()
+                        .map(|(_, _, s)| (s, &s.pending[0]))
+                        .collect::<Vec<_>>(),
+                );
+                assert_eq!(answers.len(), round.len(), "an answer for each operation");
+                held = Vec::new();
+                for ((task, stream, s), answer) in round.into_iter().zip(answers) {
+                    let n = s.pending[0].n;
+                    let event = match answer {
+                        Pushed::Done(id) => ItemEvent::Pushed { n, id },
+                        Pushed::Refused(why) => ItemEvent::Refused { n, why },
+                        Pushed::Waits(why) => {
+                            self.finish(&task, Some(why))?;
+                            continue;
+                        }
+                    };
+                    self.mark(stream.id, event)?;
+                    held.push((task, stream));
                 }
                 if renewed.elapsed() > RENEW {
                     for (task, _) in &held {
@@ -555,6 +555,12 @@ impl Log {
             // A stream's next task is claimable now its first is finished.
             self.settle()?;
         }
+    }
+
+    /// Lets `task` go: done, or waiting on factum's backoff for why.
+    fn finish(&self, task: &ClaimedTask, waits: Option<String>) -> Result<(), Error> {
+        let result = waits.map_or(Ok(Value::Null), Err);
+        self.run(self.engine.finish_task(task, result, &self.holder))
     }
 
     fn state(&self, stream: &StreamId) -> Result<Stream, Error> {

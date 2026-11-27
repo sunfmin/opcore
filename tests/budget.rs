@@ -83,14 +83,8 @@ fn row(operation: &'static str, stand: &Stand, run: impl FnOnce()) -> Row {
 }
 
 /// Every operation, each from a new process (its sign-in, its Client's
-/// first vault call), on a vault whose id the Copy knows unless it says;
-/// run once for every test here.
-fn rows() -> &'static [Row] {
-    static ROWS: std::sync::OnceLock<Vec<Row>> = std::sync::OnceLock::new();
-    ROWS.get_or_init(scenarios)
-}
-
-fn scenarios() -> Vec<Row> {
+/// first vault call), on a vault whose id the Copy knows unless it says.
+fn rows() -> Vec<Row> {
     let mut rows = Vec::new();
 
     let stand = Stand::default();
@@ -169,6 +163,21 @@ fn scenarios() -> Vec<Row> {
             assert!(c.pending().unwrap().is_empty());
         },
     ));
+    let push = rows.last().unwrap();
+    assert_eq!(
+        push.calls,
+        [
+            "init_client",
+            "ItemsList",
+            "ItemsCreateAll",
+            "ItemsPut",
+            "ItemsPut",
+            "ItemsDeleteAll",
+            "ItemsDeleteAll"
+        ]
+    );
+    // One call per write spent 10 + 2 + 60 writes.
+    assert_eq!(push.spent, Budget::new(8, 5, 1));
 
     let (stand, path) = (Stand::default(), dir("attempted"));
     holding(&stand, &path, 3);
@@ -232,7 +241,7 @@ fn table(rows: &[Row]) -> String {
 
 #[test]
 fn docs_budget_md_is_what_each_operation_spends() {
-    let made = table(rows());
+    let made = table(&rows());
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(FILE);
     if std::env::var_os("UPDATE_BUDGET").is_some() {
         std::fs::write(&path, &made).unwrap();
@@ -243,21 +252,6 @@ fn docs_budget_md_is_what_each_operation_spends() {
         "{FILE} is not what the operations spend: run `UPDATE_BUDGET=1 cargo test --test budget` \
          and commit it.\n--- {FILE}\n{kept}\n--- the scenarios\n{made}"
     );
-}
-
-#[test]
-fn a_push_spends_one_create_all_for_its_creates_and_one_delete_all_per_50() {
-    let push = rows()
-        .iter()
-        .find(|r| r.operation.starts_with("Push of 10"))
-        .unwrap();
-    let n = |m: &str| push.calls.iter().filter(|c| *c == m).count();
-    assert_eq!(
-        (n("ItemsCreateAll"), n("ItemsPut"), n("ItemsDeleteAll")),
-        (1, 2, 2)
-    );
-    // One at a time, the same writes spent 10 + 2 + 60 writes.
-    assert_eq!(push.spent, Budget::new(8, 5, 1));
 }
 
 /// ADR 0001's table, as (each method a row names, reads, writes).

@@ -403,20 +403,14 @@ impl<C: Core> Client<C> {
     /// theirs answers that error.
     pub(crate) fn delete_each(&mut self, ids: &[&str]) -> Vec<Result<(), Error>> {
         let mut each = Vec::with_capacity(ids.len());
-        let mut unreached: Option<Error> = None;
         for batch in ids.chunks(BATCH_MOST) {
-            let answer = match &unreached {
-                Some(e) => Err(e.clone()),
-                None => self.delete_batch(batch),
-            };
-            match answer {
+            match self.delete_batch(batch) {
                 Ok(answers) => each.extend(answers),
-                Err(e) => {
-                    if e.is_transient() {
-                        unreached = Some(e.clone());
-                    }
-                    each.extend(batch.iter().map(|_| Err(e.clone())));
+                Err(e) if e.is_transient() => {
+                    each.resize(ids.len(), Err(e));
+                    break;
                 }
+                Err(e) => each.extend(batch.iter().map(|_| Err(e.clone()))),
             }
         }
         each
