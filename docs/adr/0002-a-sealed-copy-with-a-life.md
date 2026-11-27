@@ -26,13 +26,26 @@ Felix, 2026-11-27, control session, on this repo's plan.
   Copy that does not open (another token, another vault, damage, an older
   format) is dropped and rebuilt by a Sync. The same seal is offered to
   tools for their own state (sesame's copy).
+- **A read past the Life whose Sync fails** answers from the Copy as held,
+  if it ever synced, with one stderr line naming the failure and the age.
+  The failure is sealed with the Copy: no read syncs again for one Life.
+  No bound on the age yet.
 - **Each tool sets its Life**: optokens 5 minutes with `--fresh`; sesame its
   own rules (sesame ADR 0002).
 
+## Consequences
+
+A stale answer is preferred to none for reads: a tool that cannot read its
+token cannot start. An asked-for Sync (`sync`, `--fresh`) and every write
+still fail: no write lands on a stale item.
+
 ## Considered options
 
+- A failed Sync fails the read; or answers stale up to a maximum age (a
+  second knob, no case yet).
 - Sync on every command: always current, but a sign-in and a list each time
   (about 4.2 s per command, ADR 0001).
 - SQLite or SQLCipher: C (ADR 0001), and nothing here needs SQL.
 
-Undo: a tool passes a Life of zero.
+Undo: a tool passes a Life of zero. A failed Sync failing the read again:
+`within_life` returns the Sync's error.

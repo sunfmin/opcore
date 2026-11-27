@@ -4,6 +4,8 @@
 //! The vault's items without the tag that a Sync listed are kept in memory
 //! only (`others`), never sealed: they are not the Copy's. The Copy keeps
 //! its vault's id and signs in with it: a Sync makes no `VaultsList`.
+//! A read past the Life whose Sync fails answers from a Copy that synced
+//! before, with a warning, and tries no Sync again for one Life.
 use crate::client::{Client, Error};
 use crate::core::{Core, Wasm};
 use crate::item::{Item, ItemParams, Listed};
@@ -23,6 +25,17 @@ struct Held {
     /// The vault's id, as a `VaultsList` found it; absent in a file from
     /// before it was kept, and until the first sign-in.
     vault_id: Option<String>,
+    /// The last Sync a read made, if it failed; gone at one that succeeds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed: Option<Failed>,
+}
+
+/// A Sync that failed: when (seconds since the Unix epoch), and why, as the
+/// `Error` says it (scrubbed of the token, holding no value).
+#[derive(Serialize, Deserialize)]
+struct Failed {
+    at: u64,
+    why: String,
 }
 
 /// Signs in, to the vault id given if any.
@@ -38,6 +51,8 @@ pub struct Copy<C: Core = Wasm> {
     others: Option<Vec<Listed>>,
     client: Option<Client<C>>,
     sign_in: Option<SignIn<C>>,
+    /// Why the last read answered from a Copy past its Life.
+    warning: Option<String>,
 }
 
 impl Copy<Wasm> {
@@ -94,17 +109,19 @@ impl<C: Core> Copy<C> {
             others: None,
             client: None,
             sign_in: Some(sign_in),
+            warning: None,
         }
     }
 
-    /// Every item of the Copy, by id; synced first if past its Life.
+    /// Every item of the Copy, by id; synced first if past its Life, or
+    /// as held if that Sync fails (`warning`).
     pub fn items(&mut self) -> Result<Vec<&Item>, Error> {
         self.within_life()?;
         Ok(self.held.items.values().collect())
     }
 
     /// The item with id or title `query`, if the Copy holds one; synced
-    /// first if past its Life.
+    /// first if past its Life, or as held if that Sync fails (`warning`).
     pub fn find(&mut self, query: &str) -> Result<Option<&Item>, Error> {
         self.within_life()?;
         let items = &self.held.items;
@@ -121,12 +138,47 @@ impl<C: Core> Copy<C> {
         self.others.as_deref()
     }
 
+    /// Why the last `items` or `find` answered from the Copy as held, past
+    /// its Life, which it also wrote to stderr: the Sync failed (now, or
+    /// within one Life before, when it is not tried again). Names the
+    /// failure and the Copy's age, never a value. `None`, a current answer.
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.as_deref()
+    }
+
+    /// Past its Life, a Sync; one that fails leaves the Copy as held, with
+    /// a warning, if it ever synced. No Sync within a Life of one failed.
     fn within_life(&mut self) -> Result<(), Error> {
-        let synced = UNIX_EPOCH + Duration::from_secs(self.held.synced_at);
-        match SystemTime::now().duration_since(synced) {
-            Ok(age) if self.held.synced_at != 0 && age < self.life => Ok(()),
-            _ => self.sync(),
+        self.warning = None;
+        let now = now();
+        let synced = self.held.synced_at;
+        let within = |at: u64| Duration::from_secs(now.saturating_sub(at)) < self.life;
+        if synced != 0 && within(synced) {
+            return Ok(());
         }
+        let why = match &self.held.failed {
+            Some(f) if synced != 0 && within(f.at) => f.why.clone(),
+            _ => match self.sync() {
+                Err(e) if synced != 0 => {
+                    let why = e.to_string();
+                    self.held.failed = Some(Failed {
+                        at: now,
+                        why: why.clone(),
+                    });
+                    // Unsaved, the next process tries once more: no worse.
+                    let _ = self.save();
+                    why
+                }
+                done => return done,
+            },
+        };
+        let w = format!(
+            "1Password could not be synced ({why}); answering from the local copy synced {} ago",
+            age(now.saturating_sub(synced))
+        );
+        eprintln!("warning: {w}");
+        self.warning = Some(w);
+        Ok(())
     }
 
     /// Makes the Copy the vault's again (a tool's `--fresh`): one `list` of
@@ -155,9 +207,8 @@ impl<C: Core> Copy<C> {
             .filter_map(|l| self.held.items.remove_entry(&l.id))
             .collect();
         items.extend(got.into_iter().map(|i| (i.id.clone(), i)));
-        self.held.synced_at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
+        self.held.synced_at = now();
+        self.held.failed = None;
         self.held.items = items;
         self.others = Some(others);
         self.save()
@@ -247,6 +298,24 @@ impl<C: Core> Copy<C> {
     }
 }
 
+/// Seconds since the Unix epoch; 0 before it.
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// `secs` as a person reads an age: 45s, 4m, 2h13m, 3d2h.
+fn age(secs: u64) -> String {
+    let (m, h, d) = (secs / 60, secs / 3600, secs / 86400);
+    match () {
+        _ if d > 0 => format!("{d}d{}h", h % 24),
+        _ if h > 0 => format!("{h}h{}m", m % 60),
+        _ if m > 0 => format!("{m}m"),
+        _ => format!("{secs}s"),
+    }
+}
+
 /// `f` on the Client, signed in on first need to the vault id the Copy
 /// remembers (`vault_id`), which then names the vault the Client is on. A
 /// failure of `f` on a remembered id finds the vault again (one
@@ -271,4 +340,16 @@ fn with_vault<C: Core, T>(
     };
     *vault_id = Some(c.vault_id().to_string());
     answer
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_age_reads_in_its_two_largest_units() {
+        let read: Vec<String> = [45, 4 * 60 + 59, 2 * 3600 + 13 * 60 + 5, 3 * 86400 + 7200]
+            .into_iter()
+            .map(super::age)
+            .collect();
+        assert_eq!(read, ["45s", "4m", "2h13m", "3d2h"]);
+    }
 }

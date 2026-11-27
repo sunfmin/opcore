@@ -20,6 +20,8 @@ pub struct Vault {
     pub calls: Vec<String>,
     /// The next answer of `invoke` fails with this Core error.
     pub fail: Option<String>,
+    /// The next `init_client` fails with this Core error.
+    pub fail_sign_in: Option<String>,
     /// Archived items: out of every listing and read, refused by `ItemsDeleteAll`.
     pub archived: Vec<String>,
     /// `ItemsCreateAll` answers one response fewer than it was given.
@@ -74,6 +76,9 @@ impl Stand {
 impl Core for Stand {
     fn init_client(&mut self, config: &str) -> Result<String, Failure> {
         let c: Value = serde_json::from_str(config).unwrap();
+        if let Some(e) = self.0.borrow_mut().fail_sign_in.take() {
+            return Err(Failure::Error(e));
+        }
         if c["serviceAccountToken"] != TOKEN && c["serviceAccountToken"] != OTHER_TOKEN {
             let m = format!("invalid token {}", c["serviceAccountToken"]);
             return Err(Failure::Error(

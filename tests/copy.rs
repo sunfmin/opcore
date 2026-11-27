@@ -377,3 +377,165 @@ fn a_failure_with_the_vault_where_it_was_is_that_failure_not_retried() {
     assert_eq!(c.sync(), Err(opcore::Error::RateLimited("later".into())));
     assert_eq!(stand.calls(), KNOWN_AND_LIST);
 }
+
+/// The Copy's file at `path` as if it synced `synced` ago and its last Sync
+/// failed `failed` ago (`None`, never), for one test's clock.
+fn age(path: &Path, synced: Duration, failed: Option<Duration>) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let mut h = held(path);
+    h["synced_at"] = (now - synced).as_secs().into();
+    if let Some(f) = failed {
+        h["failed"]["at"] = (now - f).as_secs().into();
+    }
+    let sealer = Sealer::new(TOKEN, &format!("{TOOL}'s copy of 1Password vault scratch"));
+    std::fs::write(path, sealer.seal(&serde_json::to_vec(&h).unwrap())).unwrap();
+}
+
+/// A failure of a Sync on the stand-in.
+struct Failure {
+    name: &'static str,
+    /// Sets it on the stand-in, for its next call.
+    set: fn(&Stand),
+    /// The calls a Sync of a Copy that knows its vault makes.
+    calls: Vec<&'static str>,
+    /// What its warning names.
+    why: &'static str,
+}
+
+fn failures() -> [Failure; 3] {
+    fn network(s: &Stand) {
+        let m = "error sending request: connection refused";
+        let e = json!({"name": "Unknown", "message": m});
+        s.0.borrow_mut().fail = Some(e.to_string());
+    }
+    fn rate(s: &Stand) {
+        let m = "1000 of 1000 requests used today";
+        let e = json!({"name": "RateLimitExceeded", "message": m});
+        s.0.borrow_mut().fail = Some(e.to_string());
+    }
+    fn sign_in(s: &Stand) {
+        // The Core quotes the token it refused: never in the warning.
+        let m = format!("invalid token {TOKEN}");
+        let e = json!({"name": "Unauthorized", "message": m});
+        s.0.borrow_mut().fail_sign_in = Some(e.to_string());
+    }
+    [
+        Failure {
+            name: "network",
+            set: network,
+            calls: vec!["init_client", "ItemsList", "VaultsList"],
+            why: "connection refused",
+        },
+        Failure {
+            name: "rate",
+            set: rate,
+            calls: vec!["init_client", "ItemsList"],
+            why: "1000 of 1000 requests used today",
+        },
+        Failure {
+            name: "sign-in",
+            set: sign_in,
+            calls: vec![],
+            why: "invalid token <redacted>",
+        },
+    ]
+}
+
+#[test]
+fn past_its_life_a_failed_sync_answers_from_the_copy_with_a_warning() {
+    for Failure {
+        name,
+        set: fail,
+        calls,
+        why,
+    } in failures()
+    {
+        let (stand, path) = (Stand::default(), dir(&format!("stale-{name}")).join("copy"));
+        let ids = three(&stand, &path);
+        age(&path, Duration::from_secs(2 * 3600 + 13 * 60), None);
+        fail(&stand);
+        let mut c = open(&stand, &path, HOUR);
+        assert!(c.warning().is_none());
+        assert_eq!(titles(&mut c), ["a", "b", "c"], "{name}");
+        assert_eq!(stand.calls(), calls, "{name}");
+        let w = c.warning().unwrap().to_string();
+        assert!(w.contains(why), "{name}: {w}");
+        assert!(w.contains("synced 2h13m ago"), "{name}: {w}");
+        for secret in [TOKEN, "VALUE-"] {
+            assert!(!w.contains(secret), "{name}: {secret} in {w}");
+        }
+        assert_eq!(c.find(&ids[1]).unwrap().unwrap().title, "b");
+        assert_eq!(c.find("c").unwrap().unwrap().fields[0].value, "VALUE-C");
+        // Within one Life of the failure, no Core call, in this process or
+        // the next, and each answer still warns.
+        assert_eq!(stand.calls(), Vec::<String>::new(), "{name}");
+        let mut next = open(&stand, &path, HOUR);
+        assert_eq!(titles(&mut next), ["a", "b", "c"]);
+        assert!(next.warning().unwrap().contains(why), "{name}");
+        assert_eq!(stand.calls(), Vec::<String>::new(), "{name}");
+        nothing_plain_in(path.parent().unwrap());
+    }
+}
+
+#[test]
+fn a_life_after_a_failed_sync_the_next_read_syncs_again() {
+    let (stand, path) = (Stand::default(), dir("stale-retry").join("copy"));
+    three(&stand, &path);
+    age(&path, 3 * HOUR, None);
+    (failures()[1].set)(&stand);
+    let mut c = open(&stand, &path, HOUR);
+    assert_eq!(titles(&mut c), ["a", "b", "c"]);
+    assert_eq!(stand.calls(), KNOWN_AND_LIST);
+    age(&path, 3 * HOUR, Some(2 * HOUR));
+    let mut c = open(&stand, &path, HOUR);
+    assert_eq!(titles(&mut c), ["a", "b", "c"]);
+    assert_eq!(stand.calls(), KNOWN_AND_LIST);
+    assert!(c.warning().is_none());
+    // A Sync that succeeds forgets the failure.
+    assert!(held(&path).get("failed").is_none_or(|f| f.is_null()));
+}
+
+#[test]
+fn a_sync_asked_for_and_a_write_still_fail_with_the_failure() {
+    for Failure {
+        name, set: fail, ..
+    } in failures()
+    {
+        let (stand, path) = (Stand::default(), dir(&format!("fresh-{name}")).join("copy"));
+        three(&stand, &path);
+        age(&path, 2 * HOUR, None);
+        let before = std::fs::read(&path).unwrap();
+        fail(&stand);
+        let mut c = open(&stand, &path, HOUR);
+        assert!(c.sync().is_err(), "{name}");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "{name}");
+
+        let (stand, path) = (Stand::default(), dir(&format!("write-{name}")).join("copy"));
+        three(&stand, &path);
+        let (items, before) = (stand.0.borrow().items.len(), std::fs::read(&path).unwrap());
+        fail(&stand);
+        let mut c = open(&stand, &path, HOUR);
+        assert!(c.create_all(&[template("d", "VALUE-D")]).is_err(), "{name}");
+        assert_eq!(stand.0.borrow().items.len(), items, "{name}");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "{name}");
+    }
+}
+
+#[test]
+fn a_copy_that_never_synced_answers_the_failure() {
+    for Failure {
+        name, set: fail, ..
+    } in failures()
+    {
+        let (stand, path) = (Stand::default(), dir(&format!("never-{name}")).join("copy"));
+        three(&stand, &path);
+        std::fs::remove_file(&path).unwrap();
+        stand.calls();
+        fail(&stand);
+        let mut c = open(&stand, &path, HOUR);
+        assert!(c.items().is_err(), "{name}");
+        assert!(c.warning().is_none(), "{name}");
+    }
+}
