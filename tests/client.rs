@@ -5,12 +5,14 @@ mod stand;
 use opcore::core::{Core, Failure, invocation};
 use opcore::{Client, Error, FieldType, ItemField, ItemParams};
 use serde_json::json;
-use stand::{Stand, TOKEN};
+use stand::{Budget, Stand, TOKEN};
 
 fn signed_in() -> (Client<Stand>, Stand) {
     let stand = Stand::default();
     let client = Client::with_core(stand.clone(), TOKEN, "scratch").unwrap();
     assert_eq!(client.vault_id(), "v1");
+    // The sign-in's first vault call is the `VaultsList`.
+    assert_eq!(stand.budget(), Budget::new(2, 0, 1));
     assert_eq!(stand.calls(), ["init_client", "VaultsList"]);
     (client, stand)
 }
@@ -21,9 +23,11 @@ fn a_sign_in_to_a_known_vault_id_lists_no_vaults() {
     let mut c = Client::with_core_to(stand.clone(), TOKEN, "scratch", Some("v1")).unwrap();
     assert_eq!(c.vault_id(), "v1");
     assert_eq!(c.list("t").unwrap(), []);
+    assert_eq!(stand.budget(), Budget::new(1, 0, 1));
     assert_eq!(stand.calls(), ["init_client", "ItemsList"]);
     let c = Client::with_core_to(stand.clone(), TOKEN, "scratch", None).unwrap();
     assert_eq!(c.vault_id(), "v1");
+    assert_eq!(stand.budget(), Budget::new(2, 0, 1));
     assert_eq!(stand.calls(), ["init_client", "VaultsList"]);
 }
 
@@ -57,6 +61,7 @@ fn template(title: &str, value: &str) -> ItemParams {
 fn creating_n_is_one_batch_call_and_nothing_is_read_back() {
     let (mut c, stand) = signed_in();
     let made = three(&mut c);
+    assert_eq!(stand.budget(), Budget::new(1, 1, 0));
     assert_eq!(stand.calls(), ["ItemsCreateAll"]);
     assert_eq!(
         made.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
@@ -90,6 +95,11 @@ fn list_is_one_items_list_and_reading_n_is_one_items_get_all() {
         ["c", "b", "a"]
     );
     assert_eq!(c.get_all(&[]).unwrap(), []);
+    assert_eq!(
+        stand.budget(),
+        Budget::default(),
+        "a list and a batch get spend nothing"
+    );
     assert_eq!(stand.calls(), Vec::<String>::new());
 }
 
@@ -105,6 +115,7 @@ fn get_never_spends_a_read() {
     assert_eq!(c.get("none"), Err(Error::NoItem("none".into())));
     let missing = "zzzzzzzzzzzzzzzzzzzzzzzzzz";
     assert_eq!(c.get_all(&[missing]), Err(Error::NoItem(missing.into())));
+    assert_eq!(stand.budget(), Budget::default());
 }
 
 #[test]
@@ -113,6 +124,7 @@ fn an_edit_puts_once_on_the_current_version_and_reads_nothing_back() {
     let id = c.create_all(&[template("a", "va")]).unwrap().remove(0).id;
     stand.calls();
     let edited = c.edit(&id, &template("a2", "va2")).unwrap();
+    assert_eq!(stand.budget(), Budget::new(2, 1, 0));
     assert_eq!(stand.calls(), ["ItemsGetAll", "ItemsPut"]);
     assert_eq!((edited.title.as_str(), edited.version), ("a2", 2));
     assert_eq!(edited.fields[0].value, "va2");
@@ -125,11 +137,14 @@ fn removing_n_is_one_delete_all_or_an_archive_each() {
     let ids: Vec<&str> = made.iter().map(|i| i.id.as_str()).collect();
     stand.calls();
     c.delete_all(&ids[..2]).unwrap();
+    assert_eq!(stand.budget(), Budget::new(1, 1, 0));
     assert_eq!(stand.calls(), ["ItemsDeleteAll"]);
     c.archive_all(&ids[2..]).unwrap();
+    assert_eq!(stand.budget(), Budget::new(2, 1, 0));
     assert_eq!(stand.calls(), ["ItemsArchive"]);
     // The Core refuses a batch holding an archived item: each is deleted alone.
     c.delete_all(&ids[2..]).unwrap();
+    assert_eq!(stand.budget(), Budget::new(2, 1, 0));
     assert_eq!(stand.calls(), ["ItemsDeleteAll", "ItemsDelete"]);
     assert!(stand.0.borrow().archived.is_empty());
     assert_eq!(c.list("t").unwrap(), []);
@@ -163,6 +178,7 @@ fn no_token_or_value_is_in_an_error() {
         !e.contains("VALUE-KNOWN") && !e.contains(TOKEN) && !e.contains("notes of x"),
         "{e}"
     );
+    assert_eq!(stand.budget(), Budget::default());
 }
 
 #[test]
@@ -174,6 +190,7 @@ fn a_rate_limit_is_not_retried() {
         c.list("t"),
         Err(Error::RateLimited("rate limit exceeded".into()))
     );
+    assert_eq!(stand.budget(), Budget::default());
     assert_eq!(stand.calls(), ["ItemsList"]);
 }
 
@@ -185,6 +202,11 @@ fn a_batch_answering_fewer_items_than_asked_is_a_failure() {
         .create_all(&[template("a", "va"), template("b", "vb")])
         .unwrap_err();
     assert!(e.to_string().contains("created 1 of 2 items"), "{e}");
+    assert_eq!(
+        stand.budget(),
+        Budget::new(1, 1, 0),
+        "the call made its items"
+    );
 }
 
 #[test]
@@ -199,6 +221,7 @@ fn a_delete_all_refused_for_another_reason_is_not_retried_one_by_one() {
         c.delete_all(&ids),
         Err(Error::Failed("vault is locked".into()))
     );
+    assert_eq!(stand.budget(), Budget::default());
     assert_eq!(stand.calls(), ["ItemsDeleteAll"]);
 }
 
@@ -231,6 +254,11 @@ fn the_stand_in_refuses_a_batch_of_more_than_50_ids_as_the_core_does() {
         assert_eq!(e["name"], "InvalidConfiguration");
         assert_eq!(e["message"], want.as_str());
     }
+    assert_eq!(
+        stand.budget(),
+        Budget::default(),
+        "refused whole, spending nothing"
+    );
 }
 
 #[test]
@@ -240,11 +268,13 @@ fn reading_or_deleting_82_is_a_batch_call_of_50_then_one_of_32() {
     stand.calls();
     let ids: Vec<&str> = made.iter().map(String::as_str).rev().collect();
     let items = c.get_all(&ids).unwrap();
+    assert_eq!(stand.budget(), Budget::default());
     assert_eq!(stand.calls(), ["ItemsGetAll", "ItemsGetAll"]);
     let sizes: Vec<usize> = stand.0.borrow().got.iter().map(Vec::len).collect();
     assert_eq!(sizes, [50, 32]);
     assert_eq!(items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ids);
     c.delete_all(&ids).unwrap();
+    assert_eq!(stand.budget(), Budget::new(2, 2, 0));
     assert_eq!(stand.calls(), ["ItemsDeleteAll", "ItemsDeleteAll"]);
     assert_eq!(c.list("t").unwrap(), []);
 }
