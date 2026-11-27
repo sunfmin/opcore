@@ -3,7 +3,7 @@
 //! and the next Sync that reaches the vault pushes it, once.
 mod stand;
 
-use opcore::{Copy, Error, FieldType, ItemField, ItemParams, PendingWrite};
+use opcore::{Copy, Error, FieldType, ItemField, ItemParams, ItemSection, PendingWrite};
 use serde_json::json;
 use stand::{OTHER_TOKEN, Stand, TOKEN};
 use std::path::{Path, PathBuf};
@@ -441,4 +441,97 @@ fn a_push_the_vault_refuses_is_dropped_with_a_warning_naming_it() {
         "{w}"
     );
     assert_eq!(in_vault(&stand, &ids[0], 0), "VALUE-A");
+}
+
+#[test]
+fn a_waiting_create_is_read_with_its_sections() {
+    let (stand, path) = (Stand::default(), dir("sections").join("copy"));
+    three(&stand, &path);
+    let mut c = open(&stand, &path, HOUR);
+    let mut t = template("d", "VALUE-D", "VALUE-DG");
+    t.sections = vec![ItemSection {
+        id: "s".into(),
+        title: "Server".into(),
+    }];
+    t.fields[0].section_id = Some("s".into());
+    rate(&stand);
+    let made = c.create_all(&[t.clone()]).unwrap().remove(0);
+    assert_eq!(made.sections, t.sections);
+    assert_eq!(c.find("d").unwrap().unwrap().sections, t.sections);
+}
+
+#[test]
+fn a_create_a_rate_limit_refused_is_made_even_beside_an_item_of_its_title() {
+    let (stand, path) = (Stand::default(), dir("rate-create").join("copy"));
+    three(&stand, &path);
+    let mut c = open(&stand, &path, HOUR);
+    rate(&stand);
+    c.create_all(&[template("a", "VALUE-A2", "VALUE-AG2")])
+        .unwrap();
+    let mut next = open(&stand, &path, STALE);
+    next.items().unwrap();
+    assert!(next.pending().unwrap().is_empty());
+    assert_eq!(count(&stand, "a"), 2, "a rate limit made nothing to find");
+}
+
+#[test]
+fn a_removal_the_vault_refuses_is_not_queued() {
+    let (stand, d) = (Stand::default(), dir("refused-removal"));
+    let path = d.join("copy");
+    let ids = three(&stand, &path);
+    let mut c = open(&stand, &path, HOUR);
+    let m = "permission denied";
+    for archive in [false, true] {
+        let e = json!({"name": "ItemApi", "message": m});
+        stand.0.borrow_mut().fail = Some(e.to_string());
+        let removed = match archive {
+            true => c.archive_all(&[&ids[0]]),
+            false => c.delete_all(&[&ids[0]]),
+        };
+        assert_eq!(removed.err(), Some(Error::Failed(m.into())), "{archive}");
+    }
+    assert!(c.pending().unwrap().is_empty());
+    assert!(c.write_warnings().is_empty());
+    assert!(!d.join("copy.pending").exists());
+}
+
+#[test]
+fn a_pending_removal_of_an_item_another_host_removed_is_done_with_no_warning() {
+    let (stand, path) = (Stand::default(), dir("gone").join("copy"));
+    let ids = three(&stand, &path);
+    let mut c = open(&stand, &path, HOUR);
+    rate(&stand);
+    c.delete_all(&[&ids[1]]).unwrap();
+    stand.0.borrow_mut().items.retain(|i| i["id"] != ids[1]);
+    let mut next = open(&stand, &path, STALE);
+    assert_eq!(titles(&mut next), ["a", "c"]);
+    assert!(next.pending().unwrap().is_empty());
+    assert!(
+        next.write_warnings().is_empty(),
+        "{:?}",
+        next.write_warnings()
+    );
+}
+
+#[test]
+fn a_write_by_the_vault_id_of_a_pushed_create_waits_on_that_item() {
+    let (stand, path) = (Stand::default(), dir("by-vault-id").join("copy"));
+    three(&stand, &path);
+    let mut c = open(&stand, &path, HOUR);
+    rate(&stand);
+    c.create_all(&[template("d", "VALUE-D", "VALUE-DG")])
+        .unwrap();
+    let mut next = open(&stand, &path, STALE);
+    let made = next.find("d").unwrap().unwrap().id.clone();
+    assert!(!made.starts_with("local-"));
+    rate(&stand);
+    let edited = next
+        .edit(&made, &template("d", "VALUE-D2", "VALUE-DG"))
+        .unwrap();
+    assert_eq!(edited.id, made);
+    let d = next.find("d").unwrap().unwrap();
+    assert_eq!(
+        (d.id.as_str(), d.fields[0].value.as_str()),
+        (made.as_str(), "VALUE-D2")
+    );
 }

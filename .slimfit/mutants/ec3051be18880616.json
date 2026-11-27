@@ -1,0 +1,45 @@
+{
+  "tree": "b34dfc05a0e4b95c895faee34709e6f69111eb3d+39b878ceb65be03c",
+  "picker": "codex:01a21d30-d434-7ca1-84e8-106b43efef1c:default",
+  "author": "claude-code:2273c8c6-510a-5ad1-99fe-67404cd33bc6:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/change.rs:213:9: delete field sections from struct Item expression in created",
+        "why": "Queued creates use unsectioned fixtures, so the immediate result and pending read could both lose section metadata.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/copy.rs:295:52: replace && with || in Copy<C>::create_all",
+        "why": "The rate-limited creates use fresh titles, leaving open whether replay wrongly adopts an existing same-title item after a request that never made one.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/copy.rs:367:27: replace match guard !e.is_transient() with false in Copy<C>::remove",
+        "why": "Immediate permission refusals are asserted for edits, leaving room for a refused archive or delete to be accepted as pending.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/copy.rs:602:17: delete match arm Op::Archive{..} | Op::Delete{..} in Copy<C>::replay",
+        "why": "The replay tests remove an item still in the vault, so they may miss a refusal warning when another host has already removed it.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/pending.rs:403:24: replace match guard id.starts_with(LOCAL) with true in Log::vault_id_of",
+        "why": "The tests resolve a local id after push, while a later queued write using the vault id could be projected under the old local id.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "removed_tests": {
+    "rust": [
+      "tests/copy.rs:501: a_sync_asked_for_and_a_write_still_fail_with_the_failure"
+    ]
+  },
+  "added_lines": 1005
+}
