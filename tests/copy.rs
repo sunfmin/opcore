@@ -249,3 +249,12 @@ fn a_sync_keeps_the_untagged_items_it_listed_in_memory_alone() {
     // Nor is it in what the file opens to: the next process holds none.
     assert!(open(&stand, &path, HOUR).others().is_none());
 }
+
+#[test]
+fn a_sync_of_a_vault_the_service_account_does_not_see_answers_no_vault() {
+    let stand = Stand::default();
+    let path = dir("no_vault").join("copy");
+    let mut c = Copy::with_core(stand.clone(), &path, TOKEN, "nope", TOOL, HOUR);
+    assert_eq!(c.sync(), Err(opcore::Error::NoVault("nope".into())));
+    assert_eq!(stand.calls(), ["init_client", "VaultsList"]);
+}

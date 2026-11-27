@@ -130,7 +130,12 @@ fn no_token_or_value_is_in_an_error() {
         .unwrap();
     assert!(!e.to_string().contains("WRONG-TOKEN"), "{e}");
     let e = Client::with_core(stand, TOKEN, "nope").err().unwrap();
-    assert!(e.to_string().contains("nope"), "{e}");
+    assert_eq!(e, Error::NoVault("nope".into()));
+    assert_eq!(
+        e.to_string(),
+        "the service account cannot read a vault titled `nope`: check its name \
+         and that the service account has access to it"
+    );
 
     let (mut c, stand) = signed_in();
     stand.0.borrow_mut().fail = Some(
