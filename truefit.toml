@@ -8,16 +8,36 @@ says = "No C: every dependency builds with no C compiler on the five targets of 
 source = "CLAUDE.md:7"
 check = ["test"]
 
+# Kept by the Budget each test of tests/client.rs, tests/copy.rs and
+# tests/pending.rs asserts (`Stand::budget`), and by tests/budget.rs.
 [[promise]]
 name = "least-budget"
 says = "Spend the least of the service account's budget: never a read where a list or a batch answers the same, never a read back of what was just written (ADR 0001)."
 source = "CLAUDE.md:8"
 check = ["test"]
 
+# Kept by tests/client.rs (creating_n_is_one_batch_call..., reading_or_deleting_82...)
+# and the pushes of tests/pending.rs, each asserting its calls and Budget.
 [[promise]]
 name = "batch-calls"
 says = "The least Budget: lists are `ItemsList`, reads `ItemsGetAll`, several creates or removes one batch call, and what a write returns is kept, not read back."
 source = "docs/adr/0001-the-1password-core-in-wasmi.md:27"
+check = ["test"]
+
+# Kept by tests/pending.rs (pushing_10_queued_creates..., pushing_60_queued_deletes...,
+# an_items_later_write_waits..., a_batch_the_vault_takes_but_one_of...) and tests/budget.rs.
+[[promise]]
+name = "push-batches-writes"
+says = "**Batched**: a round's creates are one `ItemsCreateAll`, and its deletes one `ItemsDeleteAll` per `BATCH_MOST` ids, each item's outcome read from the batch's answer."
+source = "docs/adr/0004-a-push-batches-each-round.md:16"
+check = ["test"]
+
+# Kept by tests/pending.rs (an_items_later_write_waits_for_its_earlier_one...,
+# the_next_sync_pushes_each_item_in_order...).
+[[promise]]
+name = "push-keeps-item-order"
+says = "**Rounds**: each round replays every item's first pending write on the current item, so one item's writes reach the vault in order, each after the one before it; across items no order holds."
+source = "docs/adr/0004-a-push-batches-each-round.md:13"
 check = ["test"]
 
 [[promise]]

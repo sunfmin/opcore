@@ -9,7 +9,8 @@
 //!
 //! A write that cannot reach the vault waits in the pending writes beside
 //! it (ADR 0003, `pending`), and reads answer the Copy with them applied;
-//! each Sync that reaches the vault pushes them.
+//! each Sync that reaches the vault pushes them, a round's creates and
+//! deletes each one batch call.
 use crate::change::{Change, created};
 use crate::client::{Client, Error};
 use crate::core::{Core, Wasm};
@@ -669,7 +670,7 @@ impl<C: Core> Copy<C> {
                     }
                     Err(e) => self.verdict(round[k].1, &params.title, e),
                 };
-                answers[k] = Some(self.unreached(answer, &mut unreached));
+                answers[k] = Some(waits(answer, &mut unreached));
             }
         }
         // The Core v0.4.1 has no batch of edits or archives (ADR 0001): one
@@ -680,28 +681,23 @@ impl<C: Core> Copy<C> {
                 Some(why) => Pushed::Waits(why.clone()),
                 None => self.put_or_archive(p, current),
             };
-            answers[k] = Some(self.unreached(answer, &mut unreached));
+            answers[k] = Some(waits(answer, &mut unreached));
         }
-        if !deletes.is_empty() {
+        if let Some(why) = &unreached {
+            for (k, _) in &deletes {
+                answers[*k] = Some(Pushed::Waits(why.clone()));
+            }
+        } else if !deletes.is_empty() {
             let ids: Vec<&str> = deletes.iter().map(|(_, i)| i.id.as_str()).collect();
-            let deleted = match &unreached {
-                Some(why) => ids
-                    .iter()
-                    .map(|_| Err(Error::Failed(why.clone())))
-                    .collect(),
-                None => match self.call(|c| Ok(c.delete_each(&ids))) {
-                    Ok(deleted) => deleted,
-                    Err(e) => ids.iter().map(|_| Err(e.clone())).collect(),
-                },
+            let deleted = match self.call(|c| Ok(c.delete_each(&ids))) {
+                Ok(deleted) => deleted,
+                Err(e) => ids.iter().map(|_| Err(e.clone())).collect(),
             };
             for ((k, item), deleted) in deletes.iter().zip(deleted) {
                 answers[*k] = Some(match deleted {
                     Ok(()) => {
                         self.held.items.remove(&item.id);
                         Pushed::Done(None)
-                    }
-                    Err(_) if unreached.is_some() => {
-                        Pushed::Waits(unreached.clone().unwrap_or_default())
                     }
                     Err(e) => self.verdict(round[*k].1, &item.title, e),
                 });
@@ -762,15 +758,6 @@ impl<C: Core> Copy<C> {
         }
     }
 
-    /// `answer`, keeping in `unreached` why the vault could not be reached
-    /// if it `Waits`: the rest of the round then calls nothing.
-    fn unreached(&self, answer: Pushed, unreached: &mut Option<String>) -> Pushed {
-        if let Pushed::Waits(why) = &answer {
-            unreached.get_or_insert_with(|| why.clone());
-        }
-        answer
-    }
-
     /// A failed push: it waits while the vault cannot be reached; any other
     /// answer is the vault's no, and drops it with a warning.
     fn verdict(&mut self, p: &Pending, title: &str, e: Error) -> Pushed {
@@ -788,6 +775,15 @@ impl<C: Core> Copy<C> {
         warn(&mut self.write_warnings, w);
         Pushed::Refused(why)
     }
+}
+
+/// `answer`, keeping in `unreached` why the vault could not be reached if
+/// it `Waits`: the rest of the round then calls nothing.
+fn waits(answer: Pushed, unreached: &mut Option<String>) -> Pushed {
+    if let Pushed::Waits(why) = &answer {
+        unreached.get_or_insert_with(|| why.clone());
+    }
+    answer
 }
 
 /// Seconds since the Unix epoch; 0 before it.

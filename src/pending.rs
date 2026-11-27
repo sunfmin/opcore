@@ -6,10 +6,11 @@
 //! operation in its item's stream, `item/<uuid>`; each operation starts a
 //! process that queues a `push` task, ordered by its stream, so one item's
 //! operations are pushed one at a time, in order. A Sync is the worker: it
-//! claims each due task and pushes every pending operation of its stream,
-//! marking each `Pushed` or `Refused` (`item.mark`) before it lets the task
-//! go. A task that meets a vault it cannot reach is retried on factum's
-//! backoff. A create is marked `Attempted` before its call: one attempted is
+//! claims every due task, one per stream, and pushes their streams in
+//! rounds, each round every stream's first pending operation, so the Copy
+//! can batch them; it marks each `Pushed` or `Refused` (`item.mark`), and
+//! lets a stream's task go once nothing of it is pending. A task that meets
+//! a vault it cannot reach is retried on factum's backoff. A create is marked `Attempted` before its call: one attempted is
 //! looked for in the vault before it is made again, so it is made at most
 //! once. The `pending` projection is the read model: each pending operation,
 //! and each local id a pushed create mapped to its vault id.
