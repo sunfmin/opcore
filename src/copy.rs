@@ -117,12 +117,11 @@ impl<C: Core> Copy<C> {
         let tag = self.tag.clone();
         let listed = self.client()?.list(&tag)?;
         let held = &self.held.items;
-        let changed: Vec<String> = listed
+        let changed: Vec<&str> = listed
             .iter()
             .filter(|l| held.get(&l.id).is_none_or(|i| i.updated_at != l.updated_at))
-            .map(|l| l.id.clone())
+            .map(|l| l.id.as_str())
             .collect();
-        let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
         let got = self.client()?.get_all(&changed)?;
         let mut items: BTreeMap<String, Item> = listed
             .iter()

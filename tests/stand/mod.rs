@@ -92,19 +92,21 @@ impl Core for Stand {
                 )
             }
             "ItemsGetAll" => {
-                let ids = p["item_ids"].as_array().unwrap();
-                let ids = ids
+                let ids: Vec<String> = p["item_ids"]
+                    .as_array()
+                    .unwrap()
                     .iter()
                     .map(|i| i.as_str().unwrap().to_string())
                     .collect();
-                v.got.push(ids);
-                let each = p["item_ids"].as_array().unwrap().iter().map(|id| {
-                    match Stand::item(&v, id.as_str().unwrap()) {
+                let each: Vec<Value> = ids
+                    .iter()
+                    .map(|id| match Stand::item(&v, id) {
                         Some(i) => json!({"content": i}),
                         None => json!({"error": {"type": "itemNotFound"}}),
-                    }
-                });
-                json!({"individualResponses": each.collect::<Vec<_>>()})
+                    })
+                    .collect();
+                v.got.push(ids);
+                json!({"individualResponses": each})
             }
             "ItemsCreateAll" => {
                 let mut each = Vec::new();
