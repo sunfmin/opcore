@@ -1,0 +1,11 @@
+# How factorium gates this repo (factorium SPEC.md §5). A library: optokens and
+# sesame pin it by git rev, so it has no [cut].
+[gate]
+fast = "./gate.sh"
+fast_limit = 300
+regenerated = [".slimfit/baseline.json", ".docfit/baseline.json"]
+
+[idle]
+tasks = "slimfit --version && truefit --version && docfit --version && slimfit next --all --sample 5 && truefit next --all && docfit next --all"
+every = 86400
+limit = 1800

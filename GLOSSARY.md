@@ -1,0 +1,28 @@
+# opcore
+
+Reaches a 1Password vault through a service account, by running the 1Password SDK's core in-process.
+
+## Language
+
+**Core**:
+The 1Password SDK's own WebAssembly module (`core.wasm`), pinned to one SDK release by its sha256. It speaks 1Password's protocol (sign-in, item crypto); opcore gives it its host functions and its HTTP.
+_Avoid_: plugin, engine.
+
+**Client**:
+One signed-in session of the Core, for one service account token, living only in the Core instance's memory. Every process signs in anew: a Client cannot be saved or restored.
+_Avoid_: session file, login.
+
+**Budget**:
+What a service account token may spend per hour on vault items: reads and writes, each counted by 1Password (`op service-account ratelimit`). Listing and batch-getting items spends no read.
+_Avoid_: quota, rate (the account's daily request limit is separate).
+
+**Copy**:
+The sealed local copy of a vault's items, kept by item id with each item's version; derived from the vault, never its truth.
+_Avoid_: cache (it answers whole commands, not single lookups), mirror.
+
+**Life**:
+How long a Copy answers without a sync, set by the tool that keeps it.
+_Avoid_: TTL.
+
+**Sync**:
+Making the Copy the vault's again: one list of the vault, then one batch get of the items whose version changed.

@@ -1,0 +1,9 @@
+[package]
+name = "opcore"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "1Password access for Rust CLIs: the 1Password SDK's core WebAssembly in wasmi, pure Rust, with a sealed local copy of a vault's items"
+repository = "https://github.com/sunfmin/opcore"
+
+[dependencies]

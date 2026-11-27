@@ -1,0 +1,21 @@
+{
+  "suites": {
+    "rust": {
+      "prod_lines": 2,
+      "test_lines": 7,
+      "tests": 1,
+      "failures": 0,
+      "test_seconds": 0.002,
+      "covered_lines": 0,
+      "uncovered_lines": 0
+    }
+  },
+  "loosened": [],
+  "kept": [],
+  "measured": {
+    "rust": {
+      "uncovered_lines": 0,
+      "test_seconds": 0.002
+    }
+  }
+}

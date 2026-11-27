@@ -1,0 +1,6 @@
+# The one toolchain, as optokens and sesame pin it, with the five targets their binaries ship on (ADR 0001): the gate clippy-checks the Windows one.
+[toolchain]
+channel = "nightly-2026-10-22"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]

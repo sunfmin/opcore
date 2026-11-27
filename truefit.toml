@@ -1,0 +1,46 @@
+# opcore's ties to the real thing (`truefit --help`). Promises are decisions, so they live in ADRs; CLAUDE.md holds the repo's invariants.
+[promises]
+sources = ["CLAUDE.md", "docs/adr/*.md"]
+
+# Kept until opcore#1 (the Core) and opcore#2 (the Copy) land their tests, which become each one's check.
+
+[[promise]]
+name = "no-c"
+says = "No C: every dependency builds with no C compiler on the five targets of `rust-toolchain.toml` (ADR 0001). The gate checks it."
+source = "CLAUDE.md:7"
+check = ["test"]
+
+[[promise]]
+name = "least-budget"
+says = "Spend the least of the service account's budget: never a read where a list or a batch answers the same, never a read back of what was just written (ADR 0001)."
+source = "CLAUDE.md:8"
+kept = "the Core's calls come with opcore#1, whose tests count the calls on a stand-in Core"
+kept_until = "2027-02-28"
+
+[[promise]]
+name = "batch-calls"
+says = "The least Budget: lists are `ItemsList`, reads `ItemsGetAll`, several creates or removes one batch call, and what a write returns is kept, not read back."
+source = "docs/adr/0001-the-1password-core-in-wasmi.md:23"
+kept = "the Core's calls come with opcore#1"
+kept_until = "2027-02-28"
+
+[[promise]]
+name = "http-only-1password"
+says = "The host's `http_request` reaches only `*.1password.com` over HTTPS; any other URL is refused (ADR 0001)."
+source = "CLAUDE.md:9"
+kept = "the host functions come with opcore#1"
+kept_until = "2027-02-28"
+
+[[promise]]
+name = "copy-answers-offline-within-life"
+says = "**Within its Life**, the Copy answers with no network and no sign-in."
+source = "docs/adr/0002-a-sealed-copy-with-a-life.md:10"
+kept = "the Copy comes with opcore#2"
+kept_until = "2027-02-28"
+
+[[promise]]
+name = "copy-sealed"
+says = "**Sealed at rest**: one file, XChaCha20-Poly1305 with a random nonce, its key HKDF-SHA256 of the service account token with the vault's name and the tool's name as context; written beside and renamed over; owner-only."
+source = "docs/adr/0002-a-sealed-copy-with-a-life.md:16"
+kept = "the seal comes with opcore#2"
+kept_until = "2027-02-28"

@@ -1,0 +1,12 @@
+[[suite]]
+name = "rust"
+preset = "rust"
+root = "."
+
+[check]
+coverage_slack = 1
+growth_allowance = 50
+# The record of mutants is held at the base, as factorium's is: each promotion
+# owes one record over the range since the base, which factorium's "Mutants of
+# <base>..<tip>" issue picks, runs and lands. No pick count.
+mutants_target = "origin/main"

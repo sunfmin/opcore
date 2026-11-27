@@ -1,0 +1,31 @@
+# A sealed Copy of a vault's items, answered within its Life
+
+Felix, 2026-11-27, control session, on optokens#23 and this repo's plan.
+
+## Decision
+
+- **The Copy** is each item of the vault a tool asks for (by tag), as the
+  Core gives it, keyed by id, with its version, and when it last synced.
+  The vault is the truth; the Copy is derived and may be dropped at any time.
+- **Within its Life**, the Copy answers with no network and no sign-in. Past
+  it, or when the tool asks for a fresh answer, a Sync: one `ItemsList`, then
+  one `ItemsGetAll` of the items whose version is not the Copy's; items the
+  list lacks leave the Copy. Both spend no read.
+- **A write** goes to the vault, and what it returns becomes the Copy's
+  entry, version included: no read back.
+- **Sealed at rest**: one file, XChaCha20-Poly1305 with a random nonce, its
+  key HKDF-SHA256 of the service account token with the vault's name and the
+  tool's name as context; written beside and renamed over; owner-only. A
+  Copy that does not open (another token, another vault, damage, an older
+  format) is dropped and rebuilt by a Sync. The same seal is offered to
+  tools for their own state (sesame's copy).
+- **Each tool sets its Life**: optokens 5 minutes with `--fresh`; sesame its
+  own rules (sesame ADR 0002).
+
+## Considered options
+
+- Sync on every command: always current, but a sign-in and a list each time
+  (about 4.2 s per command, ADR 0001).
+- SQLite or SQLCipher: C (ADR 0001), and nothing here needs SQL.
+
+Undo: a tool passes a Life of zero.
