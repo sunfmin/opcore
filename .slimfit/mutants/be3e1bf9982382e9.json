@@ -1,0 +1,7 @@
+{
+  "tree": "3d51742c053b6bb3f9d9c395955bee5a9ca2c219+d1fba762150c532c",
+  "picker": "codex:01a21ca7-2baa-7cf0-aaab-a801a1224513:default",
+  "author": "claude-code:c6128887-9f5e-5d4b-83c4-c6bd35d66234:opus",
+  "none": "The 82-item test checks both read results and deletion effects, so it would catch every listed buildable mutant.",
+  "added_lines": 15
+}
