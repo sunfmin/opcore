@@ -1,8 +1,1 @@
-{
-  "src/lib.rs": {
-    "local_refs": 1
-  },
-  "truefit.toml": {
-    "local_refs": 7
-  }
-}
+{}
