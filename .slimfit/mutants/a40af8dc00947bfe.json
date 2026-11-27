@@ -1,0 +1,40 @@
+{
+  "tree": "2b1339ed814f3275b778996e38974e0a62c457a8+b238270dc5beb10c",
+  "picker": "codex:01a21c82-cb52-7e70-b7a1-96f12d90b3d4:default",
+  "author": "claude-code:1f407489-527f-5ddd-8760-f9cc6df5da7f:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/client.rs:203:30: replace && with || in Client<C>::create_all",
+        "why": "A shortened batch with no per-item errors would report success, and the stand-in always returns one response per template.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/client.rs:257:42: replace match guard m.contains(NOT_ACTIVE) with true in Client<C>::delete_all",
+        "why": "The delete test covers the archived-item fallback and leaves unrelated batch failures untested.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/core.rs:122:9: replace <impl Core for Wasm>::init_client -> Result<String, Failure> with Ok(String::new())",
+        "why": "The embedded-Core test only calls invoke, while the sign-in tests initialize the stand-in.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/http.rs:205:39: replace || with && in read_response",
+        "why": "The mutation preserves the tested 204 path while bypassing the bodyless path for 304 and informational responses.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/item.rs:153:9: replace <impl std::fmt::Debug for Item>::fmt -> std::fmt::Result with Ok(Default::default())",
+        "why": "An empty debug string passes the secret-exclusion assertion while dropping the item identity and version.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 990
+}

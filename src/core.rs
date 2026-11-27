@@ -308,4 +308,11 @@ mod tests {
             .unwrap_err();
         assert!(matches!(e, Failure::Error(m) if m.contains("message")));
     }
+
+    #[test]
+    fn a_malformed_token_is_refused_at_init_with_no_network() {
+        let mut core = Wasm::new().expect("the Core loads");
+        let e = core.init_client(&client_config("not-a-token")).unwrap_err();
+        assert!(matches!(e, Failure::Error(m) if m.contains("message")));
+    }
 }

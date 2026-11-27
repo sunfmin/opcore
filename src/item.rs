@@ -249,5 +249,7 @@ mod tests {
         item.fields[0].value = "VALUE-SECRET".into();
         let d = format!("{item:?}");
         assert!(!d.contains("SECRET"), "{d}");
+        assert!(d.contains(&item.id) && d.contains(&item.title), "{d}");
+        assert!(d.contains(&format!("version: {}", item.version)), "{d}");
     }
 }

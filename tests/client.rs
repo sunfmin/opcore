@@ -158,3 +158,28 @@ fn a_rate_limit_is_not_retried() {
     );
     assert_eq!(stand.calls(), ["ItemsList"]);
 }
+
+#[test]
+fn a_batch_answering_fewer_items_than_asked_is_a_failure() {
+    let (mut c, stand) = signed_in();
+    stand.0.borrow_mut().short = true;
+    let e = c
+        .create_all(&[template("a", "va"), template("b", "vb")])
+        .unwrap_err();
+    assert!(e.to_string().contains("created 1 of 2 items"), "{e}");
+}
+
+#[test]
+fn a_delete_all_refused_for_another_reason_is_not_retried_one_by_one() {
+    let (mut c, stand) = signed_in();
+    let made = three(&mut c);
+    let ids: Vec<&str> = made.iter().map(|i| i.id.as_str()).collect();
+    stand.calls();
+    stand.0.borrow_mut().fail =
+        Some(json!({"name": "Unknown", "message": "vault is locked"}).to_string());
+    assert_eq!(
+        c.delete_all(&ids),
+        Err(Error::Failed("vault is locked".into()))
+    );
+    assert_eq!(stand.calls(), ["ItemsDeleteAll"]);
+}

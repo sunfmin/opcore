@@ -18,6 +18,8 @@ pub struct Vault {
     pub fail: Option<String>,
     /// Archived items: out of every listing and read, refused by `ItemsDeleteAll`.
     pub archived: Vec<String>,
+    /// `ItemsCreateAll` answers one response fewer than it was given.
+    pub short: bool,
     /// The ids of each `ItemsGetAll`, in order.
     pub got: Vec<Vec<String>>,
 }
@@ -129,6 +131,9 @@ impl Core for Stand {
                     }
                     v.items.push(i.clone());
                     each.push(json!({"content": i}));
+                }
+                if v.short {
+                    each.pop();
                 }
                 json!({"individualResponses": each})
             }
