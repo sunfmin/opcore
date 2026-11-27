@@ -12,6 +12,10 @@ pub const OTHER_TOKEN: &str = "ops_OTHER-TOKEN";
 
 #[derive(Default)]
 pub struct Vault {
+    /// The id of the vault titled `scratch`, where every item is; `None`,
+    /// no such vault. A call naming another vault id is refused as the Core
+    /// refuses one it does not find.
+    pub scratch: Option<String>,
     pub items: Vec<Value>,
     pub calls: Vec<String>,
     /// The next answer of `invoke` fails with this Core error.
@@ -24,8 +28,18 @@ pub struct Vault {
     pub got: Vec<Vec<String>>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Stand(pub Rc<RefCell<Vault>>);
+
+impl Default for Stand {
+    fn default() -> Stand {
+        let v = Vault {
+            scratch: Some("v1".into()),
+            ..Default::default()
+        };
+        Stand(Rc::new(RefCell::new(v)))
+    }
+}
 
 impl Stand {
     pub fn calls(&self) -> Vec<String> {
@@ -83,9 +97,26 @@ impl Core for Stand {
         if let Some(e) = v.fail.take() {
             return Err(Failure::Error(e));
         }
+        if let Some(asked) = p["vault_id"].as_str()
+            && v.scratch.as_deref() != Some(asked)
+        {
+            // As the Core v0.4.1 answers a vault id it does not find
+            // (measured 2026-11-27): `ItemsGetAll` says "bad request".
+            let m = if name == "ItemsGetAll" {
+                "bad request"
+            } else {
+                "item couldn't be found"
+            };
+            let e = json!({"name": "ItemApi", "message": m});
+            return Err(Failure::Error(e.to_string()));
+        }
         let answer = match name.as_str() {
             "VaultsList" => {
-                json!([{"id": "v1", "title": "scratch"}, {"id": "v2", "title": "other"}])
+                let mut all = vec![json!({"id": "v2", "title": "other"})];
+                if let Some(id) = &v.scratch {
+                    all.insert(0, json!({"id": id, "title": "scratch"}));
+                }
+                Value::Array(all)
             }
             "ItemsList" => {
                 assert_eq!(
@@ -97,7 +128,7 @@ impl Core for Stand {
                         .iter()
                         .map(|i| {
                             json!({"id": i["id"], "title": i["title"], "category": i["category"],
-                            "vaultId": "v1", "websites": [], "tags": i["tags"],
+                            "vaultId": v.scratch, "websites": [], "tags": i["tags"],
                             "createdAt": "t", "updatedAt": i["updatedAt"], "state": "active"})
                         })
                         .collect(),

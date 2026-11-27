@@ -2,7 +2,8 @@
 //! disk, answered with no network within its Life. A Sync is one `list` and
 //! one `get_all` of what changed; a write keeps what the Client answered.
 //! The vault's items without the tag that a Sync listed are kept in memory
-//! only (`others`), never sealed: they are not the Copy's.
+//! only (`others`), never sealed: they are not the Copy's. The Copy keeps
+//! its vault's id and signs in with it: a Sync makes no `VaultsList`.
 use crate::client::{Client, Error};
 use crate::core::{Core, Wasm};
 use crate::item::{Item, ItemParams, Listed};
@@ -19,9 +20,13 @@ struct Held {
     /// Seconds since the Unix epoch; 0, never.
     synced_at: u64,
     items: BTreeMap<String, Item>,
+    /// The vault's id, as a `VaultsList` found it; absent in a file from
+    /// before it was kept, and until the first sign-in.
+    vault_id: Option<String>,
 }
 
-type SignIn<C> = Box<dyn FnOnce() -> Result<Client<C>, Error>>;
+/// Signs in, to the vault id given if any.
+type SignIn<C> = Box<dyn FnOnce(Option<&str>) -> Result<Client<C>, Error>>;
 
 pub struct Copy<C: Core = Wasm> {
     path: PathBuf,
@@ -43,7 +48,7 @@ impl Copy<Wasm> {
     /// syncs or writes.
     pub fn open(path: &Path, token: &str, vault: &str, tool: &str, life: Duration) -> Copy<Wasm> {
         let (t, v) = (token.to_string(), vault.to_string());
-        let sign_in = Box::new(move || Client::sign_in(&t, &v));
+        let sign_in = Box::new(move |known: Option<&str>| Client::sign_in_to(&t, &v, known));
         Copy::with(path, token, vault, tool, life, sign_in)
     }
 }
@@ -59,7 +64,8 @@ impl<C: Core + 'static> Copy<C> {
         life: Duration,
     ) -> Copy<C> {
         let (t, v) = (token.to_string(), vault.to_string());
-        let sign_in = Box::new(move || Client::with_core(core, &t, &v));
+        let sign_in =
+            Box::new(move |known: Option<&str>| Client::with_core_to(core, &t, &v, known));
         Copy::with(path, token, vault, tool, life, sign_in)
     }
 }
@@ -128,53 +134,58 @@ impl<C: Core> Copy<C> {
     /// Copy's (none, no call), and the items the list lacks leave. The
     /// list's untagged items are `others`.
     pub fn sync(&mut self) -> Result<(), Error> {
-        let tag = self.tag.clone();
-        let (listed, others) = self.client()?.list_split(&tag)?;
-        let held = &self.held.items;
-        let changed: Vec<&str> = listed
-            .iter()
-            .filter(|l| held.get(&l.id).is_none_or(|i| i.updated_at != l.updated_at))
-            .map(|l| l.id.as_str())
-            .collect();
-        let got = self.client()?.get_all(&changed)?;
+        let (tag, held) = (&self.tag, &self.held.items);
+        let (listed, others, got) = with_vault(
+            &mut self.client,
+            &mut self.sign_in,
+            &mut self.held.vault_id,
+            |c| {
+                let (listed, others) = c.list_split(tag)?;
+                let changed: Vec<&str> = listed
+                    .iter()
+                    .filter(|l| held.get(&l.id).is_none_or(|i| i.updated_at != l.updated_at))
+                    .map(|l| l.id.as_str())
+                    .collect();
+                let got = c.get_all(&changed)?;
+                Ok((listed, others, got))
+            },
+        )?;
         let mut items: BTreeMap<String, Item> = listed
             .iter()
             .filter_map(|l| self.held.items.remove_entry(&l.id))
             .collect();
         items.extend(got.into_iter().map(|i| (i.id.clone(), i)));
-        self.held = Held {
-            synced_at: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs()),
-            items,
-        };
+        self.held.synced_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.held.items = items;
         self.others = Some(others);
         self.save()
     }
 
     /// `Client::create_all`; each item made is the Copy's.
     pub fn create_all(&mut self, templates: &[ItemParams]) -> Result<Vec<Item>, Error> {
-        let made = self.client()?.create_all(templates)?;
+        let made = self.call(|c| c.create_all(templates))?;
         self.keep(&made)?;
         Ok(made)
     }
 
     /// `Client::edit`; the item the edit answered is the Copy's.
     pub fn edit(&mut self, id: &str, template: &ItemParams) -> Result<Item, Error> {
-        let item = self.client()?.edit(id, template)?;
+        let item = self.call(|c| c.edit(id, template))?;
         self.keep(std::slice::from_ref(&item))?;
         Ok(item)
     }
 
     /// `Client::archive_all`; each leaves the Copy.
     pub fn archive_all(&mut self, ids: &[&str]) -> Result<(), Error> {
-        self.client()?.archive_all(ids)?;
+        self.call(|c| c.archive_all(ids))?;
         self.drop_ids(ids)
     }
 
     /// `Client::delete_all`; each leaves the Copy.
     pub fn delete_all(&mut self, ids: &[&str]) -> Result<(), Error> {
-        self.client()?.delete_all(ids)?;
+        self.call(|c| c.delete_all(ids))?;
         self.drop_ids(ids)
     }
 
@@ -198,14 +209,14 @@ impl<C: Core> Copy<C> {
         self.save()
     }
 
-    /// The Client, signed in on first need.
-    fn client(&mut self) -> Result<&mut Client<C>, Error> {
-        if let Some(sign_in) = self.sign_in.take() {
-            self.client = Some(sign_in()?);
-        }
-        self.client
-            .as_mut()
-            .ok_or_else(|| Error::Failed("the sign-in failed before: open the Copy again".into()))
+    /// `f` on the Client: `with_vault`.
+    fn call<T>(&mut self, f: impl FnMut(&mut Client<C>) -> Result<T, Error>) -> Result<T, Error> {
+        with_vault(
+            &mut self.client,
+            &mut self.sign_in,
+            &mut self.held.vault_id,
+            f,
+        )
     }
 
     /// Sealed to a file beside it, then renamed over it: whole, or not at
@@ -234,4 +245,30 @@ impl<C: Core> Copy<C> {
             ))
         })
     }
+}
+
+/// `f` on the Client, signed in on first need to the vault id the Copy
+/// remembers (`vault_id`), which then names the vault the Client is on. A
+/// failure of `f` on a remembered id finds the vault again (one
+/// `VaultsList`): an id that changed retries `f` once, an unchanged one
+/// leaves the failure as it was. A rate limit is not a reason to look.
+/// Free of `Copy` so `f` may borrow the Copy's items while the Client is.
+fn with_vault<C: Core, T>(
+    client: &mut Option<Client<C>>,
+    sign_in: &mut Option<SignIn<C>>,
+    vault_id: &mut Option<String>,
+    mut f: impl FnMut(&mut Client<C>) -> Result<T, Error>,
+) -> Result<T, Error> {
+    if let Some(sign_in) = sign_in.take() {
+        *client = Some(sign_in(vault_id.as_deref())?);
+    }
+    let c = client
+        .as_mut()
+        .ok_or_else(|| Error::Failed("the sign-in failed before: open the Copy again".into()))?;
+    let answer = match f(c) {
+        Err(Error::Failed(_)) if !c.found && c.find_vault()? => f(c),
+        answer => answer,
+    };
+    *vault_id = Some(c.vault_id().to_string());
+    answer
 }
