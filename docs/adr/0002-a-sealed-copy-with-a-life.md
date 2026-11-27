@@ -9,7 +9,7 @@ Felix, 2026-11-27, control session, on this repo's plan.
   The vault is the truth; the Copy is derived and may be dropped at any time.
 - **Within its Life**, the Copy answers with no network and no sign-in. Past
   it, or when the tool asks for a fresh answer, a Sync: one `ItemsList`, then
-  one `ItemsGetAll` of the items whose version is not the Copy's; items the
+  one `ItemsGetAll` of the items whose `updatedAt` is not the Copy's (a listing carries no version); items the
   list lacks leave the Copy. Both spend no read.
 - **A write** goes to the vault, and what it returns becomes the Copy's
   entry, version included: no read back.

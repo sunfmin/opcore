@@ -1,5 +1,6 @@
 //! No C (ADR 0001, CLAUDE.md): no crate that builds C is in the dependency
-//! tree, for any target. `cargo tree -i <crate>` fails when the crate is absent.
+//! tree, for any target. `cargo tree -i <crate>` fails, or prints nothing, when
+//! the crate is not built (a lockfile may hold an optional one never enabled).
 use std::process::Command;
 
 #[test]
@@ -20,7 +21,7 @@ fn no_crate_builds_c_for_any_target() {
             .output()
             .expect("cargo tree runs");
         assert!(
-            !found.status.success(),
+            !found.status.success() || found.stdout.is_empty(),
             "{c} is in the dependency tree:\n{}",
             String::from_utf8_lossy(&found.stdout)
         );

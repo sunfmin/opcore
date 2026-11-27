@@ -4,3 +4,4 @@
 "README.md" = "readme"
 "GLOSSARY.md" = "glossary"
 "docs/adr/*.md" = "adr"
+"UPGRADING.md" = "design-note"

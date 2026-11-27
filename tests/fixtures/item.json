@@ -1,0 +1,44 @@
+{
+  "id": "ehdhnkjahwu7mhcdne4sfiqlvq",
+  "title": "opcore-contract.a",
+  "category": "SecureNote",
+  "vaultId": "z6pjfz73lmrda2wcuvyhumx3ny",
+  "fields": [
+    {
+      "id": "pass",
+      "title": "password",
+      "sectionId": "sec1",
+      "fieldType": "Concealed",
+      "value": "contract-secret",
+      "details": null
+    },
+    {
+      "id": "user",
+      "title": "username",
+      "sectionId": "",
+      "fieldType": "Text",
+      "value": "contract-user",
+      "details": null
+    }
+  ],
+  "sections": [
+    {
+      "id": "sec1",
+      "title": "Section One"
+    },
+    {
+      "id": "",
+      "title": ""
+    }
+  ],
+  "notes": "contract notes",
+  "tags": [
+    "opcore-contract"
+  ],
+  "websites": [],
+  "version": 1,
+  "files": [],
+  "document": null,
+  "createdAt": "2026-11-27T10:07:25Z",
+  "updatedAt": "2026-11-27T10:07:25Z"
+}

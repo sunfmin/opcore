@@ -14,6 +14,10 @@ Through `op`, `optokens list` of the vault `devbox` (82 items) took over 60 s an
 | `ItemsGet` | 1 | 0 | 732 ms |
 | `ItemsCreateAll` / `ItemsDeleteAll` (5) | 1 | 1 | |
 | `ItemsPut`, `ItemsArchive` | 2 | 1 | |
+| `VaultsList` (once per sign-in) | 1 | 0 | |
+| `ItemsDelete` (an archived item: `ItemsDeleteAll` refuses one) | 2 | 1 | |
+
+On wasmi, through opcore (`contract.sh`, 2026-11-27): the same reads and writes; `init_client` 3217 to 3253 ms.
 
 ## Decision
 
