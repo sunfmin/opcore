@@ -10,6 +10,9 @@ pub const TOKEN: &str = "ops_KNOWN-TOKEN";
 /// A second token the stand-in signs in.
 pub const OTHER_TOKEN: &str = "ops_OTHER-TOKEN";
 
+/// What `Vault::hook` runs.
+pub type Hook = Box<dyn FnMut(&str) -> Option<String>>;
+
 #[derive(Default)]
 pub struct Vault {
     /// The id of the vault titled `scratch`, where every item is; `None`,
@@ -28,6 +31,13 @@ pub struct Vault {
     pub short: bool,
     /// The ids of each `ItemsGetAll`, in order.
     pub got: Vec<Vec<String>>,
+    /// Called with each method before it runs, the vault not borrowed (it
+    /// may run another process on the stand-in); `Some` fails the call with
+    /// that Core error.
+    pub hook: Option<Hook>,
+    /// `ItemsCreateAll` makes its items, then fails with this Core error:
+    /// the answer lost on its way back.
+    pub lose_answer: Option<String>,
 }
 
 #[derive(Clone)]
@@ -96,6 +106,15 @@ impl Core for Stand {
             .as_str()
             .unwrap()
             .to_string();
+        let hook = self.0.borrow_mut().hook.take();
+        if let Some(mut h) = hook {
+            let failed = h(&name);
+            self.0.borrow_mut().hook.get_or_insert(h);
+            if let Some(e) = failed {
+                self.0.borrow_mut().calls.push(name);
+                return Err(Failure::Error(e));
+            }
+        }
         let p = &inv["invocation"]["parameters"]["parameters"];
         let mut v = self.0.borrow_mut();
         v.calls.push(name.clone());
@@ -183,6 +202,9 @@ impl Core for Stand {
                 }
                 if v.short {
                     each.pop();
+                }
+                if let Some(e) = v.lose_answer.take() {
+                    return Err(Failure::Error(e));
                 }
                 json!({"individualResponses": each})
             }

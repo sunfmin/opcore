@@ -36,8 +36,8 @@ Felix, 2026-11-27, control session, on this repo's plan.
 ## Consequences
 
 A stale answer is preferred to none for reads: a tool that cannot read its
-token cannot start. An asked-for Sync (`sync`, `--fresh`) and every write
-still fail: no write lands on a stale item.
+token cannot start. An asked-for Sync (`sync`, `--fresh`) still fails. A write that cannot
+reach the vault waits, and lands on the current item (ADR 0003).
 
 ## Considered options
 

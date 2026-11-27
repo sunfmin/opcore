@@ -26,3 +26,15 @@ _Avoid_: TTL.
 
 **Sync**:
 Making the Copy the vault's again: one list of the vault, then one batch get of the items whose version changed.
+
+**Pending write**:
+A write the vault could not take (rate limit, network, 1Password unavailable), kept sealed beside the Copy until a Sync pushes it; reads show its result.
+_Avoid_: queue, outbox (factum's word for actions).
+
+**Push**:
+A Sync's replay of the pending writes on the vault's current items, one item at a time, in order.
+_Avoid_: flush, upload.
+
+**Local id**:
+The id a pending create's item answers by until it is pushed; afterwards it names the vault's id.
+_Avoid_: temp id.

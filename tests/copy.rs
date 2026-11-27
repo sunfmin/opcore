@@ -497,8 +497,10 @@ fn a_life_after_a_failed_sync_the_next_read_syncs_again() {
     assert!(held(&path).get("failed").is_none_or(|f| f.is_null()));
 }
 
+/// A write the vault could not take waits (ADR 0003, `tests/pending.rs`); a refused
+/// sign-in is no such failure: the write fails.
 #[test]
-fn a_sync_asked_for_and_a_write_still_fail_with_the_failure() {
+fn a_sync_asked_for_still_fails_and_a_write_waits_or_fails_with_the_failure() {
     for Failure {
         name, set: fail, ..
     } in failures()
@@ -517,7 +519,8 @@ fn a_sync_asked_for_and_a_write_still_fail_with_the_failure() {
         let (items, before) = (stand.0.borrow().items.len(), std::fs::read(&path).unwrap());
         fail(&stand);
         let mut c = open(&stand, &path, HOUR);
-        assert!(c.create_all(&[template("d", "VALUE-D")]).is_err(), "{name}");
+        let made = c.create_all(&[template("d", "VALUE-D")]);
+        assert_eq!(made.is_err(), name == "sign-in", "{name}");
         assert_eq!(stand.0.borrow().items.len(), items, "{name}");
         assert_eq!(std::fs::read(&path).unwrap(), before, "{name}");
     }
