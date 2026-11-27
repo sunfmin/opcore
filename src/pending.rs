@@ -446,47 +446,35 @@ impl Log {
         Ok(Reading { ops, ids })
     }
 
-    /// This log back while it holds pending operations; else none, and its
-    /// file is removed, so a token that did not seal it has nothing to open.
-    /// The file stays if a process wrote to it, or compacted it, between
-    /// this read and the removal (the next Sync tries again), or if it
-    /// cannot be removed: either way it holds nothing that waits.
-    pub(crate) fn retire(self) -> Result<Option<Log>, Error> {
-        if !self.read()?.ops.is_empty() {
-            return Ok(Some(self));
-        }
+    /// Closes the log, answering the local ids its pushed creates map (as
+    /// `Reading::ids`). A file with nothing pending is removed, so a token
+    /// that did not seal it has nothing to open; it stays if a process wrote
+    /// to it (or compacted it) since it was read: the next Sync tries again.
+    pub(crate) fn close(self) -> Result<BTreeMap<String, String>, Error> {
+        let ids = self.read()?.ids;
         let (path, key) = (self.path.clone(), self.key);
         // Closed first: a lock this process holds on the file stops its own.
         drop(self);
-        let lock = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(sibling(&path, ".lock"));
-        let Ok(lock) = lock else {
-            return Ok(None);
+        let mut lock = path.clone().into_os_string();
+        lock.push(".lock");
+        let Ok(lock) = File::options().append(true).create(true).open(lock) else {
+            return Ok(ids);
         };
-        // Under the lock every write takes, the file is whole.
-        let locked = |f: &mut dyn FnMut()| {
-            if lock.lock().is_ok() {
-                f();
-                let _ = lock.unlock();
+        // Under the lock every write takes (factum-sealed's), the file is whole.
+        let read = || {
+            lock.lock().ok()?;
+            let bytes = std::fs::read(&path).ok();
+            lock.unlock().ok().and(bytes)
+        };
+        let seen = read();
+        let empty = Log::open(&path, key).and_then(|log| log.read());
+        if seen.is_some() && empty.is_ok_and(|r| r.ops.is_empty()) && lock.lock().is_ok() {
+            if std::fs::read(&path).ok() == seen {
+                let _ = std::fs::remove_file(&path);
             }
-        };
-        let mut seen = None;
-        locked(&mut || seen = std::fs::read(&path).ok());
-        let empty = Log::open(&path, key)
-            .and_then(|log| log.read())
-            .is_ok_and(|r| r.ops.is_empty());
-        if let Some(seen) = seen.filter(|_| empty) {
-            locked(&mut || {
-                if std::fs::read(&path).is_ok_and(|now| now == seen) {
-                    let _ = std::fs::remove_file(&path);
-                }
-            });
+            let _ = lock.unlock();
         }
-        Ok(None)
+        Ok(ids)
     }
 
     /// Pushes every due operation, a stream at a time, each by `push`, given
@@ -580,13 +568,6 @@ impl Log {
     fn run<T>(&self, f: impl Future<Output = Result<T, factum::Error>>) -> Result<T, Error> {
         pollster::block_on(f).map_err(|e| fail(&self.path, e))
     }
-}
-
-/// `<path><suffix>`, beside it: factum-sealed's lock is `<file>.lock`.
-fn sibling(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    name.into()
 }
 
 fn fail(path: &Path, e: impl std::fmt::Display) -> Error {

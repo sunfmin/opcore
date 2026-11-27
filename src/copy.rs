@@ -169,20 +169,14 @@ impl<C: Core> Copy<C> {
     /// Every item of the Copy, by id, its pending writes applied; synced
     /// first if past its Life, or as held if that Sync fails (`warning`).
     pub fn items(&mut self) -> Result<Vec<&Item>, Error> {
-        self.within_life()?;
-        self.view()?;
-        self.warn_left_out();
-        Ok(self.view()?.items.values().collect())
+        Ok(self.answer()?.items.values().collect())
     }
 
     /// The item with id (a local id among them) or title `query`, if the
     /// Copy holds one, its pending writes applied; synced first if past its
     /// Life, or as held if that Sync fails (`warning`).
     pub fn find(&mut self, query: &str) -> Result<Option<&Item>, Error> {
-        self.within_life()?;
-        self.view()?;
-        self.warn_left_out();
-        let view = self.view()?;
+        let view = self.answer()?;
         let items = &view.items;
         let mapped = items.get(Log::vault_id_of(query, &view.ids));
         Ok(items
@@ -223,17 +217,20 @@ impl<C: Core> Copy<C> {
         &self.write_warnings
     }
 
-    /// The warning that the view left out another token's pending writes,
-    /// added to `warning` and written to stderr.
-    fn warn_left_out(&mut self) {
-        let Some(w) = &self.left_out else {
-            return;
-        };
-        eprintln!("warning: {w}");
-        self.warning = Some(match self.warning.take() {
-            Some(before) => format!("{before}; {w}"),
-            None => w.clone(),
-        });
+    /// What a read answers: `within_life`, then the view, warning (stderr
+    /// and `warning`) if it left out another token's pending writes.
+    fn answer(&mut self) -> Result<&View, Error> {
+        self.within_life()?;
+        self.view()?;
+        if let Some(w) = self.left_out.clone() {
+            eprintln!("warning: {w}");
+            self.warning = Some(
+                self.warning
+                    .take()
+                    .map_or(w.clone(), |b| format!("{b}; {w}")),
+            );
+        }
+        self.view()
     }
 
     /// Past its Life, a Sync; one that fails leaves the Copy as held, with
@@ -472,7 +469,7 @@ impl<C: Core> Copy<C> {
     fn view(&mut self) -> Result<&View, Error> {
         if self.view.is_none() {
             self.left_out = None;
-            let reading = match self.log(false) {
+            let mut reading = match self.log(false) {
                 Ok(Some(log)) => log.read()?,
                 Ok(None) => Reading::default(),
                 Err(e @ Error::OtherToken(_)) => {
@@ -481,7 +478,6 @@ impl<C: Core> Copy<C> {
                 }
                 Err(e) => return Err(e),
             };
-            let mut reading = reading;
             reading.ids.extend(self.held.ids.clone());
             self.view = Some(view(&self.held.items, reading));
         }
@@ -505,17 +501,12 @@ impl<C: Core> Copy<C> {
             log.push(|s, op| self.replay(s, op, &mut taken))
         });
         self.view = None;
-        match pushed.and_then(|()| log.read()) {
-            Ok(r) => {
-                self.held.ids.extend(r.ids);
-                self.log = log.retire()?;
-                Ok(())
-            }
-            Err(e) => {
-                self.log = Some(log);
-                Err(e)
-            }
+        if let Err(e) = pushed {
+            self.log = Some(log);
+            return Err(e);
         }
+        self.held.ids.extend(log.close()?);
+        Ok(())
     }
 
     /// What a write answered, kept with no read back; an item without the
