@@ -295,19 +295,7 @@ fn held(path: &Path) -> serde_json::Value {
 }
 
 #[test]
-fn it_keeps_its_vaults_id_sealed_and_signs_in_with_it() {
-    let (stand, path) = (Stand::default(), dir("vault-id").join("copy"));
-    three(&stand, &path);
-    assert_eq!(held(&path)["vault_id"], "v1");
-    let sealed = std::fs::read(&path).unwrap();
-    assert!(!sealed.windows(8).any(|w| w == b"vault_id"));
-    let mut c = open(&stand, &path, STALE);
-    assert_eq!(titles(&mut c), ["a", "b", "c"]);
-    assert_eq!(stand.calls(), KNOWN_AND_LIST);
-}
-
-#[test]
-fn a_file_from_before_the_vault_id_opens_and_learns_it_once() {
+fn a_file_from_before_the_vault_id_opens_learns_it_once_and_keeps_it_sealed() {
     let (stand, path) = (Stand::default(), dir("old-file").join("copy"));
     let ids = three(&stand, &path);
     let mut old = held(&path);
@@ -320,7 +308,10 @@ fn a_file_from_before_the_vault_id_opens_and_learns_it_once() {
     assert_eq!(stand.calls(), Vec::<String>::new());
     c.sync().unwrap();
     assert_eq!(stand.calls(), SIGN_IN_AND_LIST);
+    // It keeps the id inside the sealed bytes only, and signs in with it.
     assert_eq!(held(&path)["vault_id"], "v1");
+    let sealed = std::fs::read(&path).unwrap();
+    assert!(!sealed.windows(8).any(|w| w == b"vault_id"));
     let mut next = open(&stand, &path, STALE);
     assert_eq!(titles(&mut next), ["a", "b", "c"]);
     assert_eq!(stand.calls(), KNOWN_AND_LIST);

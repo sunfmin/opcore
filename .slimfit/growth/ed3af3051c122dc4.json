@@ -1,0 +1,10 @@
+{
+  "tree": "0a1c35b364e73bf2f0600c969af88d6b9bcdea7d+1d900483a793f564",
+  "lines": 52,
+  "serves": "opcore#11",
+  "considered": "Client::with_core (kept, now delegating to with_core_to); Copy::client (deleted, replaced by with_vault); the stand-in's Default (derived, seeded in Stand::default)",
+  "reviewer": "codex:01a21cdb-b3cc-7d82-881a-6f5676e8e2b6:default",
+  "author": "claude-code:273abe05-e918-5f90-bc3a-b4e842025fbe:opus",
+  "cut": "src/copy.rs: update `Held` in place during sync to drop the rebuild and vault ID transfer, fold the vault refresh into the retry match guard so the original error falls through when the ID is unchanged, and remove `#[serde(default)]` because Serde already accepts a missing `Option` field; tests/copy.rs: fold the sealed-ID assertions into the legacy-file test and reuse its reopen check; tests/stand/mod.rs: derive `Vault::default` and seed `scratch` in `Stand::default` with a struct update.",
+  "answer": "Made every cut as named: Held updated in place, the find_vault folded into the match guard, serde(default) removed, the sealed-id test folded into the old-file test, Vault derives Default and Stand::default seeds scratch. 65 to 52 net lines; the rest is the sign-in to a known id, the retry, and its tests."
+}

@@ -10,6 +10,7 @@ pub const TOKEN: &str = "ops_KNOWN-TOKEN";
 /// A second token the stand-in signs in.
 pub const OTHER_TOKEN: &str = "ops_OTHER-TOKEN";
 
+#[derive(Default)]
 pub struct Vault {
     /// The id of the vault titled `scratch`, where every item is; `None`,
     /// no such vault. A call naming another vault id is refused as the Core
@@ -27,22 +28,18 @@ pub struct Vault {
     pub got: Vec<Vec<String>>,
 }
 
-impl Default for Vault {
-    fn default() -> Vault {
-        Vault {
+#[derive(Clone)]
+pub struct Stand(pub Rc<RefCell<Vault>>);
+
+impl Default for Stand {
+    fn default() -> Stand {
+        let v = Vault {
             scratch: Some("v1".into()),
-            items: Vec::new(),
-            calls: Vec::new(),
-            fail: None,
-            archived: Vec::new(),
-            short: false,
-            got: Vec::new(),
-        }
+            ..Default::default()
+        };
+        Stand(Rc::new(RefCell::new(v)))
     }
 }
-
-#[derive(Clone, Default)]
-pub struct Stand(pub Rc<RefCell<Vault>>);
 
 impl Stand {
     pub fn calls(&self) -> Vec<String> {

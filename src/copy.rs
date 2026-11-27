@@ -22,7 +22,6 @@ struct Held {
     items: BTreeMap<String, Item>,
     /// The vault's id, as a `VaultsList` found it; absent in a file from
     /// before it was kept, and until the first sign-in.
-    #[serde(default)]
     vault_id: Option<String>,
 }
 
@@ -156,13 +155,10 @@ impl<C: Core> Copy<C> {
             .filter_map(|l| self.held.items.remove_entry(&l.id))
             .collect();
         items.extend(got.into_iter().map(|i| (i.id.clone(), i)));
-        self.held = Held {
-            synced_at: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs()),
-            items,
-            vault_id: self.held.vault_id.take(),
-        };
+        self.held.synced_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.held.items = items;
         self.others = Some(others);
         self.save()
     }
@@ -270,13 +266,7 @@ fn with_vault<C: Core, T>(
         .as_mut()
         .ok_or_else(|| Error::Failed("the sign-in failed before: open the Copy again".into()))?;
     let answer = match f(c) {
-        Err(Error::Failed(m)) if !c.found => {
-            if c.find_vault()? {
-                f(c)
-            } else {
-                Err(Error::Failed(m))
-            }
-        }
+        Err(Error::Failed(_)) if !c.found && c.find_vault()? => f(c),
         answer => answer,
     };
     *vault_id = Some(c.vault_id().to_string());
