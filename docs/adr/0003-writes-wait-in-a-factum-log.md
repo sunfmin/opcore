@@ -41,4 +41,4 @@ reconciled whatever ended the attempt.
 - A conflict waits for a person: stuck, with no command to settle it.
 - Every write through the log: one more list per write while online.
 
-Undo: a conflicting push answers `Waits` in `Pusher::push`, and stays.
+Undo: a conflicting push answers `Waits` in `Copy::replay`, and stays.

@@ -74,6 +74,19 @@ fn same(a: &ItemField, b: &ItemField) -> bool {
     a.field_type == b.field_type && a.value == b.value
 }
 
+impl<T: PartialEq + Clone> Was<T> {
+    /// Sets `now` to what `w` sets, if anything; whether that overwrote a
+    /// part that was neither as the edit found it nor as it leaves it.
+    fn apply(w: &Option<Was<T>>, now: &mut T) -> bool {
+        let Some(w) = w else {
+            return false;
+        };
+        let overwrote = *now != w.from && *now != w.to;
+        *now = w.to.clone();
+        overwrote
+    }
+}
+
 fn was<T: PartialEq + Clone>(to: &T, from: &T) -> Option<Was<T>> {
     (to != from).then(|| Was {
         to: to.clone(),
@@ -132,32 +145,21 @@ impl Change {
     /// change since (`title`, `notes`, `tags`, or a field's `section/title`).
     pub(crate) fn apply(&self, item: &mut Item) -> Vec<String> {
         let mut overwrote = Vec::new();
-        let mut part = |name: &str, now: &mut String, w: &Option<Was<String>>| {
-            if let Some(w) = w {
-                if *now != w.from && *now != w.to {
-                    overwrote.push(name.to_string());
-                }
-                *now = w.to.clone();
+        for (name, overwritten) in [
+            ("title", Was::apply(&self.title, &mut item.title)),
+            ("notes", Was::apply(&self.notes, &mut item.notes)),
+            ("tags", Was::apply(&self.tags, &mut item.tags)),
+        ] {
+            if overwritten {
+                overwrote.push(name.to_string());
             }
-        };
-        part("title", &mut item.title, &self.title);
-        part("notes", &mut item.notes, &self.notes);
-        if let Some(w) = &self.tags {
-            if item.tags != w.from && item.tags != w.to {
-                overwrote.push("tags".into());
-            }
-            item.tags = w.to.clone();
         }
         if let Some(c) = self.category {
             item.category = c;
         }
         for r in &self.removed {
-            let sections = item.sections.clone();
-            if let Some(i) = item
-                .fields
-                .iter()
-                .position(|f| At::of(f, &sections) == r.at)
-            {
+            let sections = &item.sections;
+            if let Some(i) = item.fields.iter().position(|f| At::of(f, sections) == r.at) {
                 if !same(&item.fields[i], &r.from) {
                     overwrote.push(r.at.name());
                 }
@@ -165,12 +167,8 @@ impl Change {
             }
         }
         for s in &self.set {
-            let sections = item.sections.clone();
-            match item
-                .fields
-                .iter_mut()
-                .find(|f| At::of(f, &sections) == s.at)
-            {
+            let sections = &item.sections;
+            match item.fields.iter_mut().find(|f| At::of(f, sections) == s.at) {
                 Some(f) => {
                     if !s.from.as_ref().is_some_and(|g| same(f, g)) && !same(f, &s.field) {
                         overwrote.push(s.at.name());

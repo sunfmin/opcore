@@ -315,8 +315,7 @@ impl<C: Core> Client<C> {
         item.sections = template.sections.clone();
         item.notes = template.notes.clone();
         item.tags = template.tags.clone();
-        let secrets = values(std::slice::from_ref(template));
-        self.call("ItemsPut", json!({ "item": item }), &secrets)
+        self.put(&item)
     }
 
     /// Replaces `item` with itself as given, at its version: one `ItemsPut`

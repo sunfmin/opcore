@@ -74,13 +74,8 @@ impl Op {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
 enum ItemEvent {
-    /// The `n`th operation of the stream, on the item `id` (a vault id, or
-    /// a local id for the stream of a create).
-    Written {
-        n: u32,
-        id: String,
-        op: Box<Op>,
-    },
+    /// The stream's next operation.
+    Written(Box<Pending>),
     Attempted {
         n: u32,
     },
@@ -96,7 +91,20 @@ enum ItemEvent {
     },
 }
 
-/// An operation still pending, in its stream's order.
+impl ItemEvent {
+    /// The operation it is of.
+    fn n(&self) -> u32 {
+        match self {
+            ItemEvent::Written(p) => p.n,
+            ItemEvent::Attempted { n }
+            | ItemEvent::Pushed { n, .. }
+            | ItemEvent::Refused { n, .. } => *n,
+        }
+    }
+}
+
+/// The `n`th operation of a stream, still pending, on the item `id` (a
+/// vault id, or a local id for the stream of a create).
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Pending {
     pub n: u32,
@@ -133,33 +141,26 @@ impl Aggregate for ItemStream {
     type Event = ItemEvent;
 
     fn evolve(s: &mut Stream, e: ItemEvent) {
-        let at = |s: &mut Stream, n| s.pending.iter().position(|p| p.n == n);
         match e {
-            ItemEvent::Written { n, id, op } => {
-                if !id.starts_with(LOCAL) {
-                    s.vault_id.get_or_insert_with(|| id.clone());
+            ItemEvent::Written(p) => {
+                if !p.id.starts_with(LOCAL) {
+                    s.vault_id.get_or_insert_with(|| p.id.clone());
                 }
-                s.written = n;
-                s.pending.push(Pending { n, id, op: *op });
+                s.written = p.n;
+                s.pending.push(*p);
             }
             ItemEvent::Attempted { n } => {
-                if let Some(i) = at(s, n)
-                    && let Op::Create { attempted, .. } = &mut s.pending[i].op
+                if let Some(p) = s.pending.iter_mut().find(|p| p.n == n)
+                    && let Op::Create { attempted, .. } = &mut p.op
                 {
                     *attempted = true;
                 }
             }
-            ItemEvent::Pushed { n, id } => {
-                if let Some(i) = at(s, n) {
-                    s.pending.remove(i);
-                }
-                if id.is_some() {
-                    s.vault_id = id;
-                }
-            }
-            ItemEvent::Refused { n, .. } => {
-                if let Some(i) = at(s, n) {
-                    s.pending.remove(i);
+            // Pushed or refused: no longer pending.
+            done => {
+                s.pending.retain(|p| p.n != done.n());
+                if let ItemEvent::Pushed { id: Some(id), .. } = done {
+                    s.vault_id = Some(id);
                 }
             }
         }
@@ -191,11 +192,11 @@ impl Command for Write {
         _: &By,
         _: Instant,
     ) -> Result<Decision<ItemEvent>, Rejection> {
-        Ok(vec![ItemEvent::Written {
+        Ok(vec![ItemEvent::Written(Box::new(Pending {
             n: s.written + 1,
             id: p.id.clone(),
-            op: Box::new(p.op.clone()),
-        }]
+            op: p.op.clone(),
+        }))]
         .into())
     }
 }
@@ -224,12 +225,7 @@ impl Command for Mark {
         _: &By,
         _: Instant,
     ) -> Result<Decision<ItemEvent>, Rejection> {
-        let n = match &p.event {
-            ItemEvent::Attempted { n }
-            | ItemEvent::Pushed { n, .. }
-            | ItemEvent::Refused { n, .. } => *n,
-            ItemEvent::Written { .. } => 0,
-        };
+        let n = p.event.n();
         if !s.pending.iter().any(|o| o.n == n) {
             return Err(Rejection::new(
                 "not_pending",
@@ -287,21 +283,19 @@ impl Projection for Reads {
         let event: ItemEvent = serde_json::from_value(json!({ "type": e.kind, "data": e.data }))
             .map_err(|err| format!("{}: {err}", e.kind))?;
         let row = |n: u32| format!("{}/{n:010}", e.stream.id);
-        let done = |n| RowOp::Delete {
-            table: "ops".into(),
-            key: row(n),
-        };
         Ok(match event {
-            ItemEvent::Written { n, id, op } => vec![RowOp::Put {
+            ItemEvent::Written(p) => vec![RowOp::Put {
                 table: "ops".into(),
-                key: row(n),
-                row: json!(Pending { n, id, op: *op }),
+                key: row(p.n),
+                row: json!(p),
             }],
             ItemEvent::Attempted { .. } => Vec::new(),
-            ItemEvent::Refused { n, .. } => vec![done(n)],
-            ItemEvent::Pushed { n, id } => {
-                let mut ops = vec![done(n)];
-                if let Some(id) = id {
+            done => {
+                let mut ops = vec![RowOp::Delete {
+                    table: "ops".into(),
+                    key: row(done.n()),
+                }];
+                if let ItemEvent::Pushed { id: Some(id), .. } = done {
                     let local = local_id(e.stream.id);
                     for (k, v) in [(&local, &id), (&id, &local)] {
                         ops.push(RowOp::Put {

@@ -447,18 +447,15 @@ impl<C: Core> Copy<C> {
     /// Pushes the pending writes due, if there are any: a Sync's last step.
     fn push(&mut self) -> Result<(), Error> {
         self.log(false)?;
-        let Some(log) = &self.log else {
+        // Out while it runs, so the replay may use the Copy whole.
+        let Some(log) = self.log.take() else {
             return Ok(());
         };
-        let mut taken: BTreeSet<String> = log.read()?.ids.into_keys().collect();
-        let mut p = Pusher {
-            session: &mut self.session,
-            vault_id: &mut self.held.vault_id,
-            items: &mut self.held.items,
-            tag: &self.tag,
-            warnings: &mut self.write_warnings,
-        };
-        let pushed = log.push(|s, op| p.push(s, op, &mut taken));
+        let pushed = log.read().and_then(|r| {
+            let mut taken: BTreeSet<String> = r.ids.into_keys().collect();
+            log.push(|s, op| self.replay(s, op, &mut taken))
+        });
+        self.log = Some(log);
         self.view = None;
         pushed
     }
@@ -567,26 +564,18 @@ fn view(held: &BTreeMap<String, Item>, reading: Reading) -> View {
 }
 
 /// A Sync's push of one pending operation at a time, on the items it found.
-struct Pusher<'a, C: Core> {
-    session: &'a mut Session<C>,
-    vault_id: &'a mut Option<String>,
-    items: &'a mut BTreeMap<String, Item>,
-    tag: &'a str,
-    warnings: &'a mut Vec<String>,
-}
-
-impl<C: Core> Pusher<'_, C> {
+impl<C: Core> Copy<C> {
     /// Replays `p` on the vault's current item. A create that may have been
     /// made already is first looked for (title and tag, an item no other
     /// create took, ids in `taken`): found, it is taken, never made twice.
-    fn push(&mut self, s: &Stream, p: &Pending, taken: &mut BTreeSet<String>) -> Pushed {
+    fn replay(&mut self, s: &Stream, p: &Pending, taken: &mut BTreeSet<String>) -> Pushed {
         let Some(id) = s.vault_id.clone() else {
             let Op::Create { params, .. } = &p.op else {
                 return self.refused(p, &p.id, "its create was refused".into());
             };
-            let tag = self.tag;
+            let tag = &self.tag;
             let found = p.attempted().then(|| {
-                self.items.values().find(|i| {
+                self.held.items.values().find(|i| {
                     i.title == params.title
                         && i.tags.iter().any(|t| t == tag)
                         && !taken.contains(&i.id)
@@ -596,20 +585,18 @@ impl<C: Core> Pusher<'_, C> {
                 taken.insert(i.id.clone());
                 return Pushed::Done(Some(i.id.clone()));
             }
-            let made = with_vault(self.session, self.vault_id, |c| {
-                c.create_all(std::slice::from_ref(params))
-            });
+            let made = self.call(|c| c.create_all(std::slice::from_ref(params)));
             return match made.map(|mut m| m.remove(0)) {
                 Ok(item) => {
                     let id = item.id.clone();
                     taken.insert(id.clone());
-                    keep(self.items, self.tag, item);
+                    keep(&mut self.held.items, &self.tag, item);
                     Pushed::Done(Some(id))
                 }
                 Err(e) => self.verdict(p, &params.title, e),
             };
         };
-        let Some(current) = self.items.get(&id).cloned() else {
+        let Some(current) = self.held.items.get(&id).cloned() else {
             return match &p.op {
                 // Gone already: what a removal asks.
                 Op::Archive { .. } | Op::Delete { .. } => Pushed::Done(None),
@@ -621,27 +608,25 @@ impl<C: Core> Pusher<'_, C> {
             Op::Edit { change, .. } => {
                 let mut item = current;
                 let overwrote = change.apply(&mut item);
-                with_vault(self.session, self.vault_id, |c| c.put(&item)).map(|put| {
+                self.call(|c| c.put(&item)).map(|put| {
                     if !overwrote.is_empty() {
                         let w = format!(
                             "the pending edit of `{title}` overwrote {} changed in 1Password since it was made",
                             overwrote.join(", ")
                         );
-                        warn(self.warnings, w);
+                        warn(&mut self.write_warnings, w);
                     }
-                    keep(self.items, self.tag, put);
+                    keep(&mut self.held.items, &self.tag, put);
                 })
             }
-            Op::Archive { .. } => {
-                with_vault(self.session, self.vault_id, |c| c.archive_all(&[&id]))
-            }
-            Op::Delete { .. } => with_vault(self.session, self.vault_id, |c| c.delete_all(&[&id])),
+            Op::Archive { .. } => self.call(|c| c.archive_all(&[&id])),
+            Op::Delete { .. } => self.call(|c| c.delete_all(&[&id])),
             Op::Create { .. } => Ok(()),
         };
         match answer {
             Ok(()) => {
                 if matches!(p.op, Op::Archive { .. } | Op::Delete { .. }) {
-                    self.items.remove(&id);
+                    self.held.items.remove(&id);
                 }
                 Pushed::Done(None)
             }
@@ -663,7 +648,7 @@ impl<C: Core> Pusher<'_, C> {
             "1Password refused the pending {} of `{title}`, which is dropped: {why}",
             p.op.name()
         );
-        warn(self.warnings, w);
+        warn(&mut self.write_warnings, w);
         Pushed::Refused(why)
     }
 }
