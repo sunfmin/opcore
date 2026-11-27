@@ -1,0 +1,10 @@
+{
+  "tree": "6c9b0947eadaafc20d649408b177bb5a43d2d3d4+d1fba762150c532c",
+  "lines": 68,
+  "serves": "opcore#17",
+  "considered": "Log::open's error path (extended, not duplicated); Copy::view's reading (left_out folded in there); reading the pending ids from the log at each view (kept, plus Held::ids so the file can go); a removal without the lock re-check (rejected: loses a write another process makes between read and removal)",
+  "reviewer": "codex:01a21d3f-c9c6-7f02-a873-462a627bae44:default",
+  "author": "claude-code:e4ee3186-e2a7-567a-aee7-645f9006fc8d:opus",
+  "cut": "src/pending.rs and src/copy.rs: pass the existing Copy::log_key to Log::close and remove Log's duplicate key field. In src/copy.rs, borrow left_out when combining warnings to avoid cloning it twice. In tests/pending.rs, share the setup that seeds the copy and queues the offline edit across the damage and token-rotation tests.",
+  "answer": "All three made: Log::close takes Copy::log_key and Log has no key field; left_out is borrowed; tests/pending.rs shares edit_waits across the damage and both token tests. The change grows 68 lines, still over 50: the rest is the issue's two behaviours (removal under factum-sealed's lock, OtherToken on reads and writes)."
+}

@@ -24,6 +24,15 @@ Felix, 2026-11-27, the day the account's daily requests ran out:
 - **A create at most once**: marked attempted before its call; an attempted
   create is looked for by title and tag in the Sync's items, and taken if
   there, made again if not. Edits and removals are safe to repeat.
+- **Gone when empty**: a push that leaves nothing pending removes the
+  file (not if a process wrote to it meanwhile), its pushed creates'
+  local ids kept in the Copy. A new token then meets nothing to open.
+- **Another token's** file, holding writes, does not fail reads: `items`
+  and `find` answer the Copy without them, warning with its name; a Sync
+  does not push them. A write is refused, calling nothing, as
+  `Error::OtherToken` (fix: that token, or the file moved aside, losing
+  what waits). A wrong key is told from damage (still an error) by
+  factum-sealed's refusal.
 - **The local write wins** a conflict; the warning names each part it
   overwrote that changed since the edit (field, title, notes, tags).
 

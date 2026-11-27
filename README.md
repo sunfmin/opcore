@@ -36,6 +36,9 @@ log), and is answered at once: reads show it, `pending` lists the items
 waiting, and the next Sync that reaches the vault pushes it, each edit
 replayed on the current item. `write_warnings` names what waited, what
 the vault refused and the fields a push overwrote.
+The file goes once a push leaves nothing in it. One another token sealed
+is left out of reads, with a `warning` naming it, and refuses writes with
+`Error::OtherToken`.
 
 `cargo test` runs with no network, on a stand-in Core. `./contract.sh`, run by
 hand with the token of the `sesame-scratch` service account, checks opcore

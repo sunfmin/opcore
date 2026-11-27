@@ -25,6 +25,7 @@ use factum_sealed::SealedStore;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -35,6 +36,8 @@ const PROJECTION: &str = "pending";
 const LOCAL: &str = "local-";
 /// How long a push holds its task before another process may take it over.
 const LEASE_MS: i64 = 300_000;
+/// How factum-sealed refuses a key that did not seal its file.
+const WRONG_KEY: &str = "the key does not open this file";
 /// The streams of vault ids: `UUIDv5(NAMESPACE, id)`.
 const NAMESPACE: Uuid = Uuid::from_u128(0x6f70_636f_7265_4974_656d_5374_7265_616d);
 
@@ -345,14 +348,17 @@ pub(crate) struct Reading {
 }
 
 impl Log {
-    /// The file `path`, opened with `key`, created if missing. One that will
-    /// not open (another token, damage, a newer format) is an error naming
-    /// it, and is left as it is.
+    /// The file `path`, opened with `key`, created if missing. One another
+    /// token sealed is `Error::OtherToken`; one that will not open otherwise
+    /// (damage, a newer format) is an error naming it. Either is left as it is.
     pub(crate) fn open(path: &Path, key: [u8; 32]) -> Result<Log, Error> {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(|e| fail(path, e))?;
         }
-        let store = SealedStore::open(path, key).map_err(|e| fail(path, e))?;
+        let store = SealedStore::open(path, key).map_err(|e| match e.to_string() {
+            m if m.contains(WRONG_KEY) => Error::OtherToken(path.display().to_string()),
+            m => fail(path, m),
+        })?;
         let retry = RetryPolicy {
             attempts: u32::MAX,
             backoff_ms: 1_000,
@@ -436,6 +442,37 @@ impl Log {
             .map(|(k, row)| (k, row["id"].as_str().unwrap_or_default().to_string()))
             .collect();
         Ok(Reading { ops, ids })
+    }
+
+    /// Closes the log (opened with `key`), answering the local ids its pushed creates map (as
+    /// `Reading::ids`). A file with nothing pending is removed, so a token
+    /// that did not seal it has nothing to open; it stays if a process wrote
+    /// to it (or compacted it) since it was read: the next Sync tries again.
+    pub(crate) fn close(self, key: [u8; 32]) -> Result<BTreeMap<String, String>, Error> {
+        let ids = self.read()?.ids;
+        let path = self.path.clone();
+        // Closed first: a lock this process holds on the file stops its own.
+        drop(self);
+        let mut lock = path.clone().into_os_string();
+        lock.push(".lock");
+        let Ok(lock) = File::options().append(true).create(true).open(lock) else {
+            return Ok(ids);
+        };
+        // Under the lock every write takes (factum-sealed's), the file is whole.
+        let read = || {
+            lock.lock().ok()?;
+            let bytes = std::fs::read(&path).ok();
+            lock.unlock().ok().and(bytes)
+        };
+        let seen = read();
+        let empty = Log::open(&path, key).and_then(|log| log.read());
+        if seen.is_some() && empty.is_ok_and(|r| r.ops.is_empty()) && lock.lock().is_ok() {
+            if std::fs::read(&path).ok() == seen {
+                let _ = std::fs::remove_file(&path);
+            }
+            let _ = lock.unlock();
+        }
+        Ok(ids)
     }
 
     /// Pushes every due operation, a stream at a time, each by `push`, given
