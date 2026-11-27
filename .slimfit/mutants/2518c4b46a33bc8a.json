@@ -1,0 +1,16 @@
+{
+  "tree": "1743dfb3958d728481d7e2f4a26152c0d7ca92df+d1fba762150c532c",
+  "picker": "codex:01a21c8f-a833-7c01-a89e-d417f1959bc5:default",
+  "author": "claude-code:51f2db11-bafc-50ac-8c6a-371724b74af8:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/client.rs:120:9: replace Client<C>::list -> Result<Vec<Listed>, Error> with Ok(vec![])",
+        "why": "The new Copy test reaches list_split directly, so it would miss a regression where the public list method always returns an empty vector.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "added_lines": 15
+}
