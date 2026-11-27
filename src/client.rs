@@ -2,7 +2,7 @@
 //! calls that spend the least of the Budget (ADR 0001): a listing is one
 //! `ItemsList`, any read one `ItemsGetAll`, a create or delete of many one
 //! batch call, and what a write answers is returned, never read back.
-use crate::core::{CORE_SHA256, Core, Failure, SDK_BUILD, SDK_VERSION, Wasm};
+use crate::core::{CORE_SHA256, Core, Failure, SDK_VERSION, Wasm, client_config, invocation};
 use crate::item::{Item, ItemParams, Listed};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -87,21 +87,8 @@ struct Batch<T> {
 impl<C: Core> Client<C> {
     /// As `sign_in`, on the Core `core` (the real one, or a stand-in).
     pub fn with_core(mut core: C, token: &str, vault: &str) -> Result<Client<C>, Error> {
-        let config = json!({
-            "serviceAccountToken": token,
-            "programmingLanguage": "Go",
-            "sdkVersion": SDK_BUILD,
-            "integrationName": "opcore",
-            "integrationVersion": env!("CARGO_PKG_VERSION"),
-            "requestLibraryName": "opcore",
-            "requestLibraryVersion": env!("CARGO_PKG_VERSION"),
-            "os": std::env::consts::OS,
-            "osVersion": "0.0.0",
-            "architecture": std::env::consts::ARCH,
-            "account_name": null,
-        });
         let answer = core
-            .init_client(&config.to_string())
+            .init_client(&client_config(token))
             .map_err(|e| failure(e, &[token]))?;
         let id = parse("init_client", &answer)?;
         let mut client = Client {
@@ -245,9 +232,14 @@ impl<C: Core> Client<C> {
     /// Archives each item (restorable in 1Password). The Core v0.4.1 has no
     /// batch archive: one `ItemsArchive` per id.
     pub fn archive_all(&mut self, ids: &[&str]) -> Result<(), Error> {
+        self.each("ItemsArchive", ids)
+    }
+
+    /// One `method` per id, of the calls the Core has no batch of.
+    fn each(&mut self, method: &str, ids: &[&str]) -> Result<(), Error> {
         for id in ids {
             let params = json!({ "vault_id": self.vault_id, "item_id": id });
-            let _: Value = self.call("ItemsArchive", params, &[])?;
+            let _: Value = self.call(method, params, &[])?;
         }
         Ok(())
     }
@@ -263,11 +255,7 @@ impl<C: Core> Client<C> {
         let b: Batch<std::collections::BTreeMap<String, Each<Value>>> =
             match self.call("ItemsDeleteAll", params, &[]) {
                 Err(Error::Failed(m)) if m.contains(NOT_ACTIVE) => {
-                    for id in ids {
-                        let params = json!({ "vault_id": self.vault_id, "item_id": id });
-                        let _: Value = self.call("ItemsDelete", params, &[])?;
-                    }
-                    return Ok(());
+                    return self.each("ItemsDelete", ids);
                 }
                 other => other?,
             };
@@ -290,15 +278,14 @@ impl<C: Core> Client<C> {
         params: Value,
         secrets: &[&str],
     ) -> Result<T, Error> {
-        let invocation = json!({ "invocation": {
-            "clientId": self.id,
-            "parameters": { "name": method, "parameters": params },
-        }});
-        let answer = self.core.invoke(&invocation.to_string()).map_err(|e| {
-            let mut all = vec![self.token.as_str()];
-            all.extend_from_slice(secrets);
-            failure(e, &all)
-        })?;
+        let answer = self
+            .core
+            .invoke(&invocation(self.id, method, &params))
+            .map_err(|e| {
+                let mut all = vec![self.token.as_str()];
+                all.extend_from_slice(secrets);
+                failure(e, &all)
+            })?;
         // A call that answers nothing answers JSON null.
         parse(method, if answer.is_empty() { "null" } else { &answer })
     }

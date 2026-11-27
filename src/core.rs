@@ -1,7 +1,7 @@
 //! The Core: 1Password's `core.wasm` (Go SDK v0.4.1), embedded and run in
 //! wasmi, with the host functions it imports (ADR 0001). `Core` is the seam
 //! the Client calls through; `Wasm` answers it with the real Core.
-use crate::http::Http;
+use crate::http::{Headers, Http};
 use crate::kernel::Kernel;
 use wasmi::{Caller, Engine, Error, Instance, Linker, Module, Store, TypedFunc};
 
@@ -14,6 +14,35 @@ pub const SDK_VERSION: &str = "v0.4.1";
 /// The SDK version the Core is told it is talking to (the release's
 /// `internal/release/version-build`).
 pub const SDK_BUILD: &str = "0040102";
+
+/// The `init_client` input for a service account `token` (the SDK's
+/// `ClientConfig`).
+pub fn client_config(token: &str) -> String {
+    serde_json::json!({
+        "serviceAccountToken": token,
+        "programmingLanguage": "Go",
+        "sdkVersion": SDK_BUILD,
+        "integrationName": "opcore",
+        "integrationVersion": env!("CARGO_PKG_VERSION"),
+        "requestLibraryName": "opcore",
+        "requestLibraryVersion": env!("CARGO_PKG_VERSION"),
+        "os": std::env::consts::OS,
+        "osVersion": "0.0.0",
+        "architecture": std::env::consts::ARCH,
+        "account_name": null,
+    })
+    .to_string()
+}
+
+/// The `invoke` input calling `method` with `params` on client `id` (the
+/// SDK's `InvokeConfig`).
+pub fn invocation(id: u64, method: &str, params: &impl serde::Serialize) -> String {
+    serde_json::json!({ "invocation": {
+        "clientId": id,
+        "parameters": { "name": method, "parameters": params },
+    }})
+    .to_string()
+}
 
 /// What a call into the Core gave instead of an answer.
 #[derive(Debug, PartialEq)]
@@ -45,7 +74,7 @@ struct Host {
     kernel: Kernel,
     http: Http,
     status: u16,
-    headers: Vec<(String, String)>,
+    headers: Headers,
 }
 
 impl Wasm {
@@ -61,7 +90,7 @@ impl Wasm {
             kernel: Kernel::new(b""),
             http: Http::new(),
             status: 0,
-            headers: Vec::new(),
+            headers: Headers::new(),
         };
         let mut store = Store::new(&engine, host);
         let instance: Instance = linker.instantiate_and_start(&mut store, &module)?;
@@ -117,12 +146,11 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, Error> {
     l.func_wrap(e, "free", |mut c: C, o: i64| {
         c.data_mut().kernel.free(o as u64)
     })?;
-    l.func_wrap(e, "length", |c: C, o: i64| {
-        c.data().kernel.length(o as u64) as i64
-    })?;
-    l.func_wrap(e, "length_unsafe", |c: C, o: i64| {
-        c.data().kernel.length(o as u64) as i64
-    })?;
+    for name in ["length", "length_unsafe"] {
+        l.func_wrap(e, name, |c: C, o: i64| {
+            c.data().kernel.length(o as u64) as i64
+        })?;
+    }
     l.func_wrap(e, "load_u8", |mut c: C, o: i64| {
         c.data_mut()
             .kernel
@@ -173,12 +201,7 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, Error> {
     l.func_wrap(e, "http_status_code", |c: C| i32::from(c.data().status))?;
     l.func_wrap(e, "http_headers", |mut c: C| {
         let h = c.data_mut();
-        let map: serde_json::Map<String, serde_json::Value> = h
-            .headers
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone().into()))
-            .collect();
-        let json = serde_json::to_vec(&map).expect("a map of strings");
+        let json = serde_json::to_vec(&h.headers).expect("a map of strings");
         h.kernel.alloc_bytes(&json) as i64
     })?;
     l.func_wrap(
@@ -190,8 +213,9 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, Error> {
             Ok(c.data_mut().kernel.alloc_bytes(&b) as i64)
         },
     )?;
-    l.func_wrap("op-now", "unix_time_milliseconds_imported", |_: C| now_ms())?;
-    l.func_wrap("zxcvbn", "unix_time_milliseconds_imported", |_: C| now_ms())?;
+    for clock in ["op-now", "zxcvbn"] {
+        l.func_wrap(clock, "unix_time_milliseconds_imported", |_: C| now_ms())?;
+    }
     // The Go SDK answers the local zone's offset. opcore answers UTC: finding
     // the local zone needs the OS's zone database, and no item opcore reads
     // or writes carries a local time.
@@ -211,7 +235,7 @@ fn now_ms() -> i64 {
 struct Request {
     url: String,
     #[serde(default)]
-    headers: std::collections::BTreeMap<String, String>,
+    headers: Headers,
     #[serde(default)]
     method: String,
 }
@@ -224,7 +248,13 @@ fn http_request(h: &mut Host, req: u64, body: u64) -> Result<i64, Error> {
     let json = h.kernel.block(req).map_err(oob)?;
     h.kernel.free(req);
     let r: Request = serde_json::from_slice(&json)
-        .map_err(|e| Error::new(format!("the Core's HTTP request does not parse: {e}")))?;
+        // Serde would quote the request, its headers among it: only its kind.
+        .map_err(|e| {
+            Error::new(format!(
+                "the Core's HTTP request does not parse ({:?})",
+                e.classify()
+            ))
+        })?;
     let body = if body == 0 {
         Vec::new()
     } else {
@@ -235,10 +265,9 @@ fn http_request(h: &mut Host, req: u64, body: u64) -> Result<i64, Error> {
     } else {
         r.method.to_ascii_uppercase()
     };
-    let headers: Vec<(String, String)> = r.headers.into_iter().collect();
     let resp = h
         .http
-        .send(&method, &r.url, &headers, &body)
+        .send(&method, &r.url, &r.headers, &body)
         .map_err(Error::new)?;
     h.status = resp.status;
     h.headers = resp.headers;

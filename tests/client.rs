@@ -168,6 +168,16 @@ fn signed_in() -> (Client<Stand>, Stand) {
     (client, stand)
 }
 
+/// Items a, b and c, made in one call.
+fn three(c: &mut Client<Stand>) -> Vec<opcore::Item> {
+    let t = [
+        template("a", "va"),
+        template("b", "vb"),
+        template("c", "vc"),
+    ];
+    c.create_all(&t).unwrap()
+}
+
 fn template(title: &str, value: &str) -> ItemParams {
     ItemParams {
         title: title.into(),
@@ -187,13 +197,7 @@ fn template(title: &str, value: &str) -> ItemParams {
 #[test]
 fn creating_n_is_one_batch_call_and_nothing_is_read_back() {
     let (mut c, stand) = signed_in();
-    let made = c
-        .create_all(&[
-            template("a", "va"),
-            template("b", "vb"),
-            template("c", "vc"),
-        ])
-        .unwrap();
+    let made = three(&mut c);
     assert_eq!(stand.calls(), ["ItemsCreateAll"]);
     assert_eq!(
         made.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
@@ -207,13 +211,7 @@ fn creating_n_is_one_batch_call_and_nothing_is_read_back() {
 #[test]
 fn list_is_one_items_list_and_reading_n_is_one_items_get_all() {
     let (mut c, stand) = signed_in();
-    let made = c
-        .create_all(&[
-            template("a", "va"),
-            template("b", "vb"),
-            template("c", "vc"),
-        ])
-        .unwrap();
+    let made = three(&mut c);
     let mut other = template("d", "vd");
     other.tags = vec!["x".into()];
     c.create_all(&[other]).unwrap();
@@ -264,13 +262,7 @@ fn an_edit_puts_once_on_the_current_version_and_reads_nothing_back() {
 #[test]
 fn removing_n_is_one_delete_all_or_an_archive_each() {
     let (mut c, stand) = signed_in();
-    let made = c
-        .create_all(&[
-            template("a", "va"),
-            template("b", "vb"),
-            template("c", "vc"),
-        ])
-        .unwrap();
+    let made = three(&mut c);
     let ids: Vec<&str> = made.iter().map(|i| i.id.as_str()).collect();
     stand.calls();
     c.delete_all(&ids[..2]).unwrap();

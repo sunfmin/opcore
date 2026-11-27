@@ -3,7 +3,7 @@
 //! host, since a sign-in is several requests to the same one.
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
@@ -55,10 +55,13 @@ pub fn allowed(url: &str) -> Result<Target, String> {
     Ok(Target { host, port, path })
 }
 
+/// Header names to their values. In an answer, each name is lowercased and
+/// a repeated one's values are joined by `,`.
+pub type Headers = BTreeMap<String, String>;
+
 pub struct Response {
     pub status: u16,
-    /// Each header once, its name lowercased, repeated values joined by `,`.
-    pub headers: Vec<(String, String)>,
+    pub headers: Headers,
     pub body: Vec<u8>,
 }
 
@@ -92,7 +95,7 @@ impl Http {
         &mut self,
         method: &str,
         url: &str,
-        headers: &[(String, String)],
+        headers: &Headers,
         body: &[u8],
     ) -> Result<Response, String> {
         let t = allowed(url)?;
@@ -117,22 +120,13 @@ impl Http {
             }
             other => other,
         };
-        match answer {
-            Ok((r, keep)) => {
-                if !keep || method == "HEAD" {
-                    self.open.remove(&key);
-                }
-                Ok(r)
-            }
-            Err(Fresh::Stale) => {
-                self.open.remove(&key);
-                Err(fail(std::io::ErrorKind::UnexpectedEof.into()))
-            }
-            Err(Fresh::Io(e)) => {
-                self.open.remove(&key);
-                Err(fail(e))
-            }
+        if !matches!(answer, Ok((_, true))) || method == "HEAD" {
+            self.open.remove(&key);
         }
+        answer.map(|(r, _)| r).map_err(|e| match e {
+            Fresh::Stale => fail(std::io::ErrorKind::UnexpectedEof.into()),
+            Fresh::Io(e) => fail(e),
+        })
     }
 
     fn exchange(
@@ -187,7 +181,7 @@ fn read_response(r: &mut impl BufRead) -> Result<(Response, bool), Fresh> {
         .nth(1)
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| bad("status line"))?;
-    let mut headers: Vec<(String, String)> = Vec::new();
+    let mut headers = Headers::new();
     loop {
         line.clear();
         r.read_line(&mut line).map_err(Fresh::Io)?;
@@ -197,21 +191,16 @@ fn read_response(r: &mut impl BufRead) -> Result<(Response, bool), Fresh> {
         }
         let (k, v) = l.split_once(':').ok_or_else(|| bad("header"))?;
         let (k, v) = (k.trim().to_ascii_lowercase(), v.trim());
-        match headers.iter_mut().find(|(n, _)| *n == k) {
-            Some((_, old)) => {
+        headers
+            .entry(k)
+            .and_modify(|old| {
                 old.push(',');
                 old.push_str(v);
-            }
-            None => headers.push((k, v.to_string())),
-        }
+            })
+            .or_insert_with(|| v.to_string());
     }
-    let header = |n: &str| {
-        headers
-            .iter()
-            .find(|(k, _)| k == n)
-            .map(|(_, v)| v.as_str())
-    };
-    let close = header("connection").is_some_and(|v| v.eq_ignore_ascii_case("close"));
+    let header = |n: &str| headers.get(n).map(String::as_str);
+    let mut keep = !header("connection").is_some_and(|v| v.eq_ignore_ascii_case("close"));
     let mut body = Vec::new();
     if status == 204 || status == 304 || (100..200).contains(&status) {
     } else if header("transfer-encoding")
@@ -225,24 +214,16 @@ fn read_response(r: &mut impl BufRead) -> Result<(Response, bool), Fresh> {
             return Err(bad("body shorter than its content-length"));
         }
     } else {
+        // No framing: the body runs to the end of the connection.
         r.read_to_end(&mut body).map_err(Fresh::Io)?;
-        return Ok((
-            Response {
-                status,
-                headers,
-                body,
-            },
-            false,
-        ));
+        keep = false;
     }
-    Ok((
-        Response {
-            status,
-            headers,
-            body,
-        },
-        !close,
-    ))
+    let response = Response {
+        status,
+        headers,
+        body,
+    };
+    Ok((response, keep))
 }
 
 fn read_chunked(r: &mut impl BufRead, body: &mut Vec<u8>) -> std::io::Result<()> {
@@ -307,7 +288,7 @@ mod tests {
     #[test]
     fn a_refused_url_is_never_sent() {
         let e = Http::new()
-            .send("GET", "http://my.1password.com/", &[], b"")
+            .send("GET", "http://my.1password.com/", &Headers::new(), b"")
             .err()
             .unwrap();
         assert!(e.starts_with("refused http://my.1password.com/"), "{e}");
@@ -326,7 +307,7 @@ mod tests {
             "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nSet-Cookie: a\r\nset-cookie: b\r\n\r\nhiEXTRA",
         );
         assert_eq!((r.status, r.body.as_slice(), keep), (200, &b"hi"[..], true));
-        assert_eq!(r.headers[1], ("set-cookie".into(), "a,b".into()));
+        assert_eq!(r.headers["set-cookie"], "a,b");
         let (r, keep) = answer(
             "HTTP/1.1 429 Too Many\r\nTransfer-Encoding: chunked\r\n\r\n3;x\r\nabc\r\n2\r\nde\r\n0\r\nT: 1\r\n\r\n",
         );
