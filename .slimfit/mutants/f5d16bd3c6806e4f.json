@@ -1,0 +1,39 @@
+{
+  "tree": "f20d29cf2d10330daa3a00a128a6621f3a0c8a17+d1fba762150c532c",
+  "picker": "codex:01a21d42-681f-77b2-bf3c-c894549f0097:default",
+  "author": "claude-code:27eb150f-4e59-5b8d-9b72-d5b660c4a5fd:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/pending.rs:469:27: replace && with || in Log::close",
+        "why": "An existing file would bypass the pending-operation check, and the new cleanup test only drains the queue completely.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/pending.rs:469:68: replace && with || in Log::close",
+        "why": "An empty queue would skip lock acquisition, which a test without a writer between the final read and unlink would miss.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/copy.rs:246:27: replace match guard synced != 0 with true in Copy<C>::within_life",
+        "why": "A failed first Sync could answer from an uninitialized Copy, while both token-rotation tests start with a populated Copy.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/copy.rs:344:27: replace match guard !e.is_transient() with false in Copy<C>::edit",
+        "why": "A permanent vault refusal could enter the offline queue path, while the new refusal test exits before calling the vault.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "removed_tests": {
+    "rust": [
+      "tests/pending.rs:389: a_pending_store_that_will_not_open_is_an_error_and_is_left_as_it_is"
+    ]
+  },
+  "added_lines": 79
+}
