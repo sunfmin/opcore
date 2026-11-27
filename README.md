@@ -37,6 +37,7 @@ waiting, and the next Sync that reaches the vault pushes it, each edit
 replayed on the current item, the creates and deletes in batch calls
 (ADR 0004; what each operation spends is `docs/budget.md`). `write_warnings` names what waited, what
 the vault refused and the fields a push overwrote.
+
 The file goes once a push leaves nothing in it. One another token sealed
 is left out of reads, with a `warning` naming it, and refuses writes with
 `Error::OtherToken`.
