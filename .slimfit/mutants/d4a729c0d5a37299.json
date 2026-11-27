@@ -1,0 +1,34 @@
+{
+  "tree": "d2a5905bd7dfae40251533108b1aef2a5c604793+d1fba762150c532c",
+  "picker": "codex:01a21cef-e840-77d1-9957-10b4b6e1341c:default",
+  "author": "claude-code:92c9d841-19de-5e29-81ca-143daae873fe:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/copy.rs:155:76: replace < with <= in Copy<C>::within_life",
+        "why": "The failure cooldown tests exercise ages on either side of a nonzero Life, leaving the exact expiry second unchecked.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/copy.rs:338:43: replace && with || in with_vault",
+        "why": "The failure tests reopen the Copy, leaving lookup suppression after the same client has already resolved the vault untested.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/client.rs:158:54: replace != with == in Client<C>::find_vault",
+        "why": "This checks whether callers distinguish an ID change from a successful lookup that leaves the ID unchanged.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/copy.rs:233:9: replace Copy<C>::archive_all -> Result<(), Error> with Ok(())",
+        "why": "The new write failure tests exercise creation, so they would miss an archive that reports success without calling the vault or dropping the local entries.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "added_lines": 143
+}
