@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 pub enum Error {
     /// No item of the vault has this id or title.
     NoItem(String),
+    /// The service account sees no vault of this title.
+    NoVault(String),
     /// 1Password's rate limit, with its message. Not retried.
     RateLimited(String),
     /// The Core answered what opcore cannot read: it may be newer than the
@@ -25,6 +27,11 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::NoItem(q) => write!(f, "no item `{q}` in the vault"),
+            Error::NoVault(v) => write!(
+                f,
+                "the service account cannot read a vault titled `{v}`: check its name \
+                 and that the service account has access to it"
+            ),
             Error::RateLimited(m) => write!(f, "1Password's rate limit: {m}"),
             Error::OutOfDate(why) => write!(
                 f,
@@ -101,12 +108,7 @@ impl<C: Core> Client<C> {
         client.vault_id = vaults
             .into_iter()
             .find(|v| v.title == vault)
-            .ok_or_else(|| {
-                Error::Failed(format!(
-                    "the service account cannot read a vault titled `{vault}`: check its name \
-                     and that the service account has access to it"
-                ))
-            })?
+            .ok_or_else(|| Error::NoVault(vault.to_string()))?
             .id;
         Ok(client)
     }
