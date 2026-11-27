@@ -1,0 +1,10 @@
+{
+  "tree": "48c6071123cbb8bb6c4b3fca9f33ba6213af5ade+d1fba762150c532c",
+  "lines": 345,
+  "serves": "opcore#3",
+  "considered": "Client (reused for every call, not wrapped); optokens src/access.rs restrict (ported, not depended on: optokens is a binary crate); sesame sealed.rs (ported byte for byte); tests/client.rs's stand-in (moved to tests/stand, shared, not copied)",
+  "reviewer": "codex:01a21c87-4139-7482-b136-35018a66f115:default",
+  "author": "claude-code:a8cc3b84-7b60-5e1b-9b04-e836bbeafb54:opus",
+  "cut": "In `src/copy.rs`, collect borrowed IDs from `listed` directly for `get_all` and drop the cloned `Vec<String>`; in `src/sealed.rs`, convert the checked nonce slice directly to `&XNonce` and drop the array copy; in `tests/stand/mod.rs`, reuse the decoded IDs for both item lookup and call recording. Reviewed from the supplied diff because repository access was unavailable.",
+  "answer": "Made the copy.rs and stand cuts. Kept sealed.rs's nonce array as sesame's open() has it: the issue asks for an exact port of sesame's sealed.rs, and the array is one line."
+}

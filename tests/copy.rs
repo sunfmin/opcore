@@ -1,0 +1,213 @@
+//! The Copy on the stand-in Core (`stand`): answered offline within its
+//! Life, synced by one list and one batch get, sealed at rest (ADR 0002).
+mod stand;
+
+use opcore::{Copy, FieldType, ItemField, ItemParams};
+use stand::{OTHER_TOKEN, Stand, TOKEN};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const TOOL: &str = "sesame";
+const HOUR: Duration = Duration::from_secs(3600);
+const STALE: Duration = Duration::ZERO;
+const SIGN_IN_AND_LIST: [&str; 3] = ["init_client", "VaultsList", "ItemsList"];
+
+/// A new, empty directory for one test's Copy.
+fn dir(test: &str) -> PathBuf {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("copy")
+        .join(test);
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn open(stand: &Stand, path: &Path, life: Duration) -> Copy<Stand> {
+    Copy::with_core(stand.clone(), path, TOKEN, "scratch", TOOL, life)
+}
+
+fn template(title: &str, value: &str) -> ItemParams {
+    ItemParams {
+        title: title.into(),
+        tags: vec![TOOL.into()],
+        fields: vec![ItemField {
+            id: "f".into(),
+            title: "F".into(),
+            field_type: FieldType::Concealed,
+            value: value.into(),
+            ..Default::default()
+        }],
+        notes: format!("NOTES-OF-{title}"),
+        ..Default::default()
+    }
+}
+
+fn titles(c: &mut Copy<Stand>) -> Vec<String> {
+    let mut t: Vec<String> = c.items().unwrap().iter().map(|i| i.title.clone()).collect();
+    t.sort();
+    t
+}
+
+/// A Copy at `path` holding a, b and c, synced; the stand-in's calls taken.
+fn three(stand: &Stand, path: &Path) -> Vec<String> {
+    let mut c = open(stand, path, HOUR);
+    assert_eq!(titles(&mut c), Vec::<String>::new());
+    assert_eq!(stand.calls(), SIGN_IN_AND_LIST);
+    let made = c
+        .create_all(&[
+            template("a", "VALUE-A"),
+            template("b", "VALUE-B"),
+            template("c", "VALUE-C"),
+        ])
+        .unwrap();
+    assert_eq!(stand.calls(), ["ItemsCreateAll"]);
+    made.into_iter().map(|i| i.id).collect()
+}
+
+/// No token, value or notes in any file of `dir`.
+fn nothing_plain_in(dir: &Path) {
+    for f in std::fs::read_dir(dir).unwrap() {
+        let bytes = std::fs::read(f.unwrap().path()).unwrap();
+        for known in [TOKEN, "VALUE-", "NOTES-OF-"] {
+            assert!(
+                !bytes.windows(known.len()).any(|w| w == known.as_bytes()),
+                "{known} is in the Copy's directory"
+            );
+        }
+    }
+}
+
+#[test]
+fn within_its_life_it_answers_with_no_core_call_and_no_sign_in() {
+    let (stand, path) = (Stand::default(), dir("fresh").join("copy"));
+    let ids = three(&stand, &path);
+    let mut c = open(&stand, &path, HOUR);
+    assert_eq!(titles(&mut c), ["a", "b", "c"]);
+    assert_eq!(c.find(&ids[1]).unwrap().unwrap().title, "b");
+    assert_eq!(c.find("c").unwrap().unwrap().fields[0].value, "VALUE-C");
+    assert!(c.find("none").unwrap().is_none());
+    assert_eq!(stand.calls(), Vec::<String>::new());
+}
+
+#[test]
+fn past_its_life_a_sync_lists_once_and_gets_only_what_changed() {
+    let (stand, path) = (Stand::default(), dir("stale").join("copy"));
+    let ids = three(&stand, &path);
+    let mut c = open(&stand, &path, STALE);
+    assert_eq!(titles(&mut c), ["a", "b", "c"]);
+    assert_eq!(stand.calls(), SIGN_IN_AND_LIST);
+    assert!(stand.0.borrow().got.is_empty());
+
+    stand.change(&ids[0], "VALUE-A2");
+    stand.change(&ids[2], "VALUE-C2");
+    stand.0.borrow_mut().items.retain(|i| i["id"] != ids[1]);
+    let mut c = open(&stand, &path, STALE);
+    assert_eq!(titles(&mut c), ["a", "c"]);
+    assert_eq!(
+        stand.calls(),
+        ["init_client", "VaultsList", "ItemsList", "ItemsGetAll"]
+    );
+    assert_eq!(stand.0.borrow().got, [[ids[0].clone(), ids[2].clone()]]);
+    let a = c.find("a").unwrap().unwrap();
+    assert_eq!((a.version, a.fields[0].value.as_str()), (2, "VALUE-A2"));
+}
+
+#[test]
+fn a_sync_on_asking_is_one_list_within_its_life_too() {
+    let (stand, path) = (Stand::default(), dir("fresh-flag").join("copy"));
+    three(&stand, &path);
+    let mut c = open(&stand, &path, HOUR);
+    c.sync().unwrap();
+    assert_eq!(stand.calls(), SIGN_IN_AND_LIST);
+    c.sync().unwrap();
+    assert_eq!(stand.calls(), ["ItemsList"]);
+}
+
+#[test]
+fn a_write_keeps_what_the_client_answered_and_reads_nothing_back() {
+    let (stand, path) = (Stand::default(), dir("writes").join("copy"));
+    let ids = three(&stand, &path);
+    let mut c = open(&stand, &path, HOUR);
+    let edited = c.edit(&ids[0], &template("a2", "VALUE-A2")).unwrap();
+    assert_eq!(
+        stand.calls(),
+        ["init_client", "VaultsList", "ItemsGetAll", "ItemsPut"]
+    );
+    let kept = c.find(&ids[0]).unwrap().unwrap();
+    assert_eq!((kept.title.as_str(), kept.version), ("a2", edited.version));
+    assert_eq!(kept.fields[0].value, "VALUE-A2");
+    c.delete_all(&[&ids[1]]).unwrap();
+    c.archive_all(&[&ids[2]]).unwrap();
+    assert_eq!(stand.calls(), ["ItemsDeleteAll", "ItemsArchive"]);
+    assert_eq!(titles(&mut c), ["a2"]);
+    // Untagged by an edit, an item is no longer the Copy's.
+    let mut untagged = template("a3", "VALUE-A3");
+    untagged.tags.clear();
+    c.edit(&ids[0], &untagged).unwrap();
+    stand.calls();
+    assert_eq!(titles(&mut c), Vec::<String>::new());
+    // And all of it is on disk for the next process.
+    let mut next = open(&stand, &path, HOUR);
+    assert_eq!(titles(&mut next), Vec::<String>::new());
+    assert_eq!(stand.calls(), Vec::<String>::new());
+}
+
+#[test]
+fn nothing_is_plain_in_its_directory_after_any_operation() {
+    let (stand, d) = (Stand::default(), dir("sealed"));
+    let path = d.join("copy");
+    let ids = three(&stand, &path);
+    nothing_plain_in(&d);
+    let mut c = open(&stand, &path, STALE);
+    c.items().unwrap();
+    nothing_plain_in(&d);
+    c.edit(&ids[0], &template("a", "VALUE-A2")).unwrap();
+    nothing_plain_in(&d);
+    c.delete_all(&[&ids[1]]).unwrap();
+    nothing_plain_in(&d);
+    assert_eq!(
+        std::fs::read_dir(&d).unwrap().count(),
+        1,
+        "no temporary file is left"
+    );
+}
+
+#[test]
+fn a_copy_of_another_token_tool_or_a_damaged_one_is_rebuilt_silently() {
+    let (stand, path) = (Stand::default(), dir("rebuilt").join("copy"));
+    three(&stand, &path);
+    let mut other = Copy::with_core(stand.clone(), &path, OTHER_TOKEN, "scratch", TOOL, HOUR);
+    assert_eq!(titles(&mut other), ["a", "b", "c"]);
+    assert_eq!(
+        stand.calls(),
+        ["init_client", "VaultsList", "ItemsList", "ItemsGetAll"]
+    );
+    // `other` sealed it for its token: a tool of another name opens nothing.
+    let mut tool = Copy::with_core(
+        stand.clone(),
+        &path,
+        OTHER_TOKEN,
+        "scratch",
+        "optokens",
+        HOUR,
+    );
+    assert_eq!(titles(&mut tool), Vec::<String>::new());
+    assert_eq!(stand.calls(), SIGN_IN_AND_LIST);
+    std::fs::write(&path, b"sesame-sealed-1\ndamaged").unwrap();
+    let mut damaged = open(&stand, &path, HOUR);
+    assert_eq!(titles(&mut damaged), ["a", "b", "c"]);
+    assert_eq!(
+        stand.calls(),
+        ["init_client", "VaultsList", "ItemsList", "ItemsGetAll"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn its_file_is_the_owners_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let (stand, path) = (Stand::default(), dir("mode").join("copy"));
+    three(&stand, &path);
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}

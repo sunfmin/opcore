@@ -2,8 +2,6 @@
 [promises]
 sources = ["CLAUDE.md", "docs/adr/*.md"]
 
-# The Copy's promises are kept until the Copy lands its tests, which become their check.
-
 [[promise]]
 name = "no-c"
 says = "No C: every dependency builds with no C compiler on the five targets of `rust-toolchain.toml` (ADR 0001). The gate checks it."
@@ -32,12 +30,10 @@ check = ["test"]
 name = "copy-answers-offline-within-life"
 says = "**Within its Life**, the Copy answers with no network and no sign-in."
 source = "docs/adr/0002-a-sealed-copy-with-a-life.md:10"
-kept = "the Copy comes with opcore#2"
-kept_until = "2027-02-28"
+check = ["test"]
 
 [[promise]]
 name = "copy-sealed"
 says = "**Sealed at rest**: one file, XChaCha20-Poly1305 with a random nonce, its key HKDF-SHA256 of the service account token with the vault's name and the tool's name as context; written beside and renamed over; owner-only."
 source = "docs/adr/0002-a-sealed-copy-with-a-life.md:16"
-kept = "the seal comes with opcore#2"
-kept_until = "2027-02-28"
+check = ["test"]
