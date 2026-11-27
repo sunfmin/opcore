@@ -10,6 +10,62 @@ pub const TOKEN: &str = "ops_KNOWN-TOKEN";
 /// A second token the stand-in signs in.
 pub const OTHER_TOKEN: &str = "ops_OTHER-TOKEN";
 
+/// What Core calls spend of the service account's Budget, and of the
+/// account's daily requests (ADR 0001).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Budget {
+    pub reads: u32,
+    pub writes: u32,
+    pub account: u32,
+}
+
+impl Budget {
+    pub const fn new(reads: u32, writes: u32, account: u32) -> Budget {
+        Budget {
+            reads,
+            writes,
+            account,
+        }
+    }
+}
+
+impl std::ops::AddAssign for Budget {
+    fn add_assign(&mut self, b: Budget) {
+        self.reads += b.reads;
+        self.writes += b.writes;
+        self.account += b.account;
+    }
+}
+
+/// What each sign-in's first vault call spends besides its own cost: one
+/// read, and one of the account's requests (ADR 0001).
+pub const FIRST_CALL: Budget = Budget::new(1, 0, 1);
+
+/// What each Core method spends, as ADR 0001 measured it on the real Core:
+/// the one home of these numbers, which `tests/budget.rs` checks the ADR's
+/// table against. A call the stand-in fails (a rate limit, the network, a
+/// batch too large) spends nothing.
+pub const COST: [(&str, Budget); 10] = [
+    ("init_client", Budget::new(0, 0, 0)),
+    ("ItemsList", Budget::new(0, 0, 0)),
+    ("ItemsGetAll", Budget::new(0, 0, 0)),
+    ("ItemsGet", Budget::new(1, 0, 0)),
+    ("ItemsCreateAll", Budget::new(1, 1, 0)),
+    ("ItemsDeleteAll", Budget::new(1, 1, 0)),
+    ("ItemsPut", Budget::new(2, 1, 0)),
+    ("ItemsArchive", Budget::new(2, 1, 0)),
+    ("VaultsList", Budget::new(1, 0, 0)),
+    ("ItemsDelete", Budget::new(2, 1, 0)),
+];
+
+/// The cost of `method`, from `COST`.
+pub fn cost(method: &str) -> Budget {
+    COST.iter()
+        .find(|(m, _)| *m == method)
+        .unwrap_or_else(|| panic!("no cost of {method}"))
+        .1
+}
+
 /// What `Vault::hook` runs.
 pub type Hook = Box<dyn FnMut(&str) -> Option<String>>;
 
@@ -38,6 +94,15 @@ pub struct Vault {
     /// `ItemsCreateAll` makes its items, then fails with this Core error:
     /// the answer lost on its way back.
     pub lose_answer: Option<String>,
+    /// `ItemsCreateAll` makes no item of this title, answering this error
+    /// (`{"type", "message"}`) in its place.
+    pub refuse: Option<(String, Value)>,
+    /// What the calls since the last `Stand::calls` spent.
+    pub spent: Budget,
+    /// The Client signed in last has made no vault call yet.
+    first: bool,
+    /// How many items it made: each new id is the next number.
+    made: usize,
 }
 
 #[derive(Clone)]
@@ -54,8 +119,16 @@ impl Default for Stand {
 }
 
 impl Stand {
+    /// The methods called since the last time, taken: `budget` starts again.
     pub fn calls(&self) -> Vec<String> {
-        std::mem::take(&mut self.0.borrow_mut().calls)
+        let mut v = self.0.borrow_mut();
+        v.spent = Budget::default();
+        std::mem::take(&mut v.calls)
+    }
+
+    /// What the calls since the last `calls` spent, by `COST`.
+    pub fn budget(&self) -> Budget {
+        self.0.borrow().spent
     }
 
     /// Item `id` written by someone else: its value, version and `updatedAt` change.
@@ -95,11 +168,31 @@ impl Core for Stand {
                 json!({"name": "Unauthorized", "message": m}).to_string(),
             ));
         }
-        self.0.borrow_mut().calls.push("init_client".into());
+        let mut v = self.0.borrow_mut();
+        v.calls.push("init_client".into());
+        v.first = true;
         Ok("7".into())
     }
 
     fn invoke(&mut self, invocation: &str) -> Result<String, Failure> {
+        let (answer, spent) = self.answer(invocation);
+        let mut v = self.0.borrow_mut();
+        if let Some(method) = spent {
+            if std::mem::take(&mut v.first) {
+                v.spent += FIRST_CALL;
+            }
+            v.spent += cost(&method);
+        }
+        answer
+    }
+
+    fn release_client(&mut self, _id: &str) {}
+}
+
+impl Stand {
+    /// The answer to `invocation`, and the method if it spent: it answered,
+    /// or it made its items and lost the answer.
+    fn answer(&mut self, invocation: &str) -> (Result<String, Failure>, Option<String>) {
         let inv: Value = serde_json::from_str(invocation).unwrap();
         assert_eq!(inv["invocation"]["clientId"], 7);
         let name = inv["invocation"]["parameters"]["name"]
@@ -112,14 +205,14 @@ impl Core for Stand {
             self.0.borrow_mut().hook.get_or_insert(h);
             if let Some(e) = failed {
                 self.0.borrow_mut().calls.push(name);
-                return Err(Failure::Error(e));
+                return (Err(Failure::Error(e)), None);
             }
         }
         let p = &inv["invocation"]["parameters"]["parameters"];
         let mut v = self.0.borrow_mut();
         v.calls.push(name.clone());
         if let Some(e) = v.fail.take() {
-            return Err(Failure::Error(e));
+            return (Err(Failure::Error(e)), None);
         }
         if let Some(asked) = p["vault_id"].as_str()
             && v.scratch.as_deref() != Some(asked)
@@ -132,7 +225,7 @@ impl Core for Stand {
                 "item couldn't be found"
             };
             let e = json!({"name": "ItemApi", "message": m});
-            return Err(Failure::Error(e.to_string()));
+            return (Err(Failure::Error(e.to_string())), None);
         }
         let answer = match name.as_str() {
             "VaultsList" => {
@@ -166,7 +259,7 @@ impl Core for Stand {
                     .map(|i| i.as_str().unwrap().to_string())
                     .collect();
                 if ids.len() > BATCH_MOST {
-                    return Err(Stand::too_many("retrieve"));
+                    return (Err(Stand::too_many("retrieve")), None);
                 }
                 let each: Vec<Value> = ids
                     .iter()
@@ -181,8 +274,13 @@ impl Core for Stand {
             "ItemsCreateAll" => {
                 let mut each = Vec::new();
                 for t in p["params"].as_array().unwrap() {
+                    if let Some((_, e)) = v.refuse.as_ref().filter(|(r, _)| t["title"] == *r) {
+                        each.push(json!({ "error": e }));
+                        continue;
+                    }
                     let mut i = t.clone();
-                    let n = v.items.len() + 1;
+                    v.made += 1;
+                    let n = v.made;
                     i["id"] = format!("{n:0>26}").into();
                     i["version"] = 1.into();
                     i["websites"] = json!([]);
@@ -204,7 +302,7 @@ impl Core for Stand {
                     each.pop();
                 }
                 if let Some(e) = v.lose_answer.take() {
-                    return Err(Failure::Error(e));
+                    return (Err(Failure::Error(e)), Some(name));
                 }
                 json!({"individualResponses": each})
             }
@@ -225,13 +323,13 @@ impl Core for Stand {
                 let id = p["item_id"].as_str().unwrap();
                 v.items.retain(|i| i["id"] != id);
                 v.archived.push(id.into());
-                return Ok(String::new());
+                return (Ok(String::new()), Some(name));
             }
             "ItemsDelete" => {
                 let id = p["item_id"].as_str().unwrap();
                 v.items.retain(|i| i["id"] != id);
                 v.archived.retain(|a| a != id);
-                return Ok(String::new());
+                return (Ok(String::new()), Some(name));
             }
             "ItemsDeleteAll" => {
                 let ids: Vec<String> = p["item_ids"]
@@ -241,11 +339,11 @@ impl Core for Stand {
                     .map(|i| i.as_str().unwrap().into())
                     .collect();
                 if ids.len() > BATCH_MOST {
-                    return Err(Stand::too_many("delete"));
+                    return (Err(Stand::too_many("delete")), None);
                 }
                 if ids.iter().any(|id| v.archived.contains(id)) {
                     let e = json!({"name": "Unknown", "message": "item is not in an active state"});
-                    return Err(Failure::Error(e.to_string()));
+                    return (Err(Failure::Error(e.to_string())), None);
                 }
                 v.items.retain(|i| !ids.iter().any(|id| i["id"] == *id));
                 let each: serde_json::Map<String, Value> = ids
@@ -256,7 +354,7 @@ impl Core for Stand {
             }
             other => panic!("the stand-in has no {other}"),
         };
-        Ok(answer.to_string())
+        (Ok(answer.to_string()), Some(name))
     }
 
     fn release_client(&mut self, _id: &str) {}

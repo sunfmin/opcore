@@ -17,9 +17,8 @@ use crate::change::Change;
 use crate::client::Error;
 use crate::item::ItemParams;
 use factum::{
-    Aggregate, By, ClaimedTask, Command, Decision, Engine, Event, Instant, Model, Next, Process,
-    Progress, Projection, Rejection, RetryPolicy, RowOp, StreamId, SystemClock, Table, TaskType,
-    Uuid, Value,
+    Aggregate, By, Command, Decision, Engine, Event, Instant, Model, Next, Process, Progress,
+    Projection, Rejection, RetryPolicy, RowOp, StreamId, SystemClock, Table, TaskType, Uuid, Value,
 };
 use factum_sealed::SealedStore;
 use serde::{Deserialize, Serialize};
@@ -36,6 +35,8 @@ const PROJECTION: &str = "pending";
 const LOCAL: &str = "local-";
 /// How long a push holds its task before another process may take it over.
 const LEASE_MS: i64 = 300_000;
+/// How long a push goes on before it renews the leases it holds.
+const RENEW: std::time::Duration = std::time::Duration::from_secs(100);
 /// How factum-sealed refuses a key that did not seal its file.
 const WRONG_KEY: &str = "the key does not open this file";
 /// The streams of vault ids: `UUIDv5(NAMESPACE, id)`.
@@ -475,56 +476,83 @@ impl Log {
         Ok(ids)
     }
 
-    /// Pushes every due operation, a stream at a time, each by `push`, given
-    /// its stream as folded now; stops at the first that `Waits`.
+    /// Pushes every due operation, in rounds. Each round gives `push` the
+    /// first pending operation of every stream whose task it holds, with
+    /// the stream as folded now, and takes what each came to, in the same
+    /// order. A stream's next operation is in a later round, once its
+    /// earlier one landed or was refused: one item's operations reach the
+    /// vault in order, and no order holds across items. A stream whose
+    /// operation `Waits` stops: its task is tried again on factum's backoff.
     pub(crate) fn push(
         &self,
-        mut push: impl FnMut(&Stream, &Pending) -> Pushed,
+        mut push: impl FnMut(&[(&Stream, &Pending)]) -> Vec<Pushed>,
     ) -> Result<(), Error> {
         self.settle()?;
-        while let Some(task) = self.run(self.engine.claim_task(TASK, &self.holder, LEASE_MS))? {
-            let waits = self.push_stream(&task, &mut push)?;
-            let result = waits.clone().map_or(Ok(Value::Null), Err);
-            self.run(self.engine.finish_task(&task, result, &self.holder))?;
-            self.settle()?;
-            if waits.is_some() {
-                break;
-            }
-        }
-        Ok(())
-    }
-
-    /// Pushes the pending operations of `task`'s stream in order; why the
-    /// vault could not be reached, if it could not.
-    fn push_stream(
-        &self,
-        task: &ClaimedTask,
-        push: &mut impl FnMut(&Stream, &Pending) -> Pushed,
-    ) -> Result<Option<String>, Error> {
-        let stream: StreamId = serde_json::from_value(task.input["stream"].clone())
-            .map_err(|e| fail(&self.path, e))?;
         loop {
-            let s: Stream = self.state(&stream)?;
-            let Some(p) = s.pending.first() else {
-                return Ok(None);
-            };
-            let n = p.n;
-            if matches!(
-                p.op,
-                Op::Create {
-                    attempted: false,
-                    ..
-                }
-            ) {
-                self.mark(stream.id, ItemEvent::Attempted { n })?;
+            // One task per stream is claimable: the first of its ordering key.
+            let mut held = Vec::new();
+            while let Some(task) = self.run(self.engine.claim_task(TASK, &self.holder, LEASE_MS))? {
+                let stream: StreamId = serde_json::from_value(task.input["stream"].clone())
+                    .map_err(|e| fail(&self.path, e))?;
+                held.push((task, stream));
             }
-            let event = match push(&s, p) {
-                Pushed::Done(id) => ItemEvent::Pushed { n, id },
-                Pushed::Refused(why) => ItemEvent::Refused { n, why },
-                Pushed::Waits(why) => return Ok(Some(why)),
-            };
-            self.mark(stream.id, event)?;
-            self.run(self.engine.heartbeat(task, LEASE_MS))?;
+            if held.is_empty() {
+                return Ok(());
+            }
+            let mut renewed = std::time::Instant::now();
+            while !held.is_empty() {
+                let mut round = Vec::new();
+                let mut done = Vec::new();
+                for (k, (_, stream)) in held.iter().enumerate() {
+                    let s = self.state(stream)?;
+                    let Some(p) = s.pending.first() else {
+                        done.push((k, None));
+                        continue;
+                    };
+                    if matches!(
+                        p.op,
+                        Op::Create {
+                            attempted: false,
+                            ..
+                        }
+                    ) {
+                        self.mark(stream.id, ItemEvent::Attempted { n: p.n })?;
+                    }
+                    round.push((k, s));
+                }
+                if !round.is_empty() {
+                    let ops: Vec<(&Stream, &Pending)> =
+                        round.iter().map(|(_, s)| (s, &s.pending[0])).collect();
+                    let answers = push(&ops);
+                    assert_eq!(answers.len(), ops.len(), "an answer for each operation");
+                    for ((k, s), answer) in round.iter().zip(answers) {
+                        let n = s.pending[0].n;
+                        let event = match answer {
+                            Pushed::Done(id) => ItemEvent::Pushed { n, id },
+                            Pushed::Refused(why) => ItemEvent::Refused { n, why },
+                            Pushed::Waits(why) => {
+                                done.push((*k, Some(why)));
+                                continue;
+                            }
+                        };
+                        self.mark(held[*k].1.id, event)?;
+                    }
+                }
+                done.sort_by_key(|(k, _)| std::cmp::Reverse(*k));
+                for (k, waits) in done {
+                    let (task, _) = held.remove(k);
+                    let result = waits.map_or(Ok(Value::Null), Err);
+                    self.run(self.engine.finish_task(&task, result, &self.holder))?;
+                }
+                if renewed.elapsed() > RENEW {
+                    for (task, _) in &held {
+                        self.run(self.engine.heartbeat(task, LEASE_MS))?;
+                    }
+                    renewed = std::time::Instant::now();
+                }
+            }
+            // A stream's next task is claimable now its first is finished.
+            self.settle()?;
         }
     }
 

@@ -279,6 +279,35 @@ impl<C: Core> Client<C> {
     /// Creates an item of each template: one `ItemsCreateAll`. The items as
     /// the Core answered them, in order.
     pub fn create_all(&mut self, templates: &[ItemParams]) -> Result<Vec<Item>, Error> {
+        let mut made = Vec::new();
+        let mut failed = Vec::new();
+        for answer in self.create_each(templates)? {
+            match answer {
+                Ok(item) => made.push(item),
+                Err(e) => failed.push(e.to_string()),
+            }
+        }
+        if failed.is_empty() {
+            return Ok(made);
+        }
+        let ids: Vec<&str> = made.iter().map(|i| i.id.as_str()).collect();
+        Err(Error::Failed(format!(
+            "created {} of {} items (ids {}); {}",
+            made.len(),
+            templates.len(),
+            ids.join(", "),
+            failed.join("; ")
+        )))
+    }
+
+    /// One `ItemsCreateAll` of every template, whatever their number (the
+    /// Core took 51, ADR 0001): each one's item as the Core answered it, or
+    /// why it made none; one it answered nothing for is `OutOfDate`. The
+    /// error, when the call failed whole.
+    pub(crate) fn create_each(
+        &mut self,
+        templates: &[ItemParams],
+    ) -> Result<Vec<Result<Item, Error>>, Error> {
         if templates.is_empty() {
             return Ok(Vec::new());
         }
@@ -293,25 +322,19 @@ impl<C: Core> Client<C> {
         let secrets = values(templates);
         let params = json!({ "vault_id": self.vault_id, "params": params });
         let b: Batch<Vec<Each<Item>>> = self.call("ItemsCreateAll", params, &secrets)?;
-        let mut made = Vec::new();
-        let mut failed = Vec::new();
-        for (t, a) in templates.iter().zip(b.individual_responses) {
-            match a.content {
-                Some(item) => made.push(item),
-                None => failed.push(self.reason(&t.title, a.error, &secrets).to_string()),
-            }
-        }
-        if failed.is_empty() && made.len() == templates.len() {
-            return Ok(made);
-        }
-        let ids: Vec<&str> = made.iter().map(|i| i.id.as_str()).collect();
-        Err(Error::Failed(format!(
-            "created {} of {} items (ids {}); {}",
-            made.len(),
-            templates.len(),
-            ids.join(", "),
-            failed.join("; ")
-        )))
+        let mut answers = b.individual_responses.into_iter();
+        let each = templates.iter().map(|t| match answers.next() {
+            Some(Each {
+                content: Some(item),
+                ..
+            }) => Ok(item),
+            Some(a) => Err(self.reason(&t.title, a.error, &secrets)),
+            None => Err(Error::OutOfDate(format!(
+                "ItemsCreateAll answered nothing for `{}`",
+                t.title
+            ))),
+        });
+        Ok(each.collect())
     }
 
     /// Replaces item `id`'s title, category, fields, sections, notes and
@@ -362,30 +385,63 @@ impl<C: Core> Client<C> {
     /// takes an archived one.
     pub fn delete_all(&mut self, ids: &[&str]) -> Result<(), Error> {
         for batch in ids.chunks(BATCH_MOST) {
-            self.delete_batch(batch)?;
+            let failed: Vec<String> = self
+                .delete_batch(batch)?
+                .into_iter()
+                .filter_map(|a| a.err().map(|e| e.to_string()))
+                .collect();
+            if !failed.is_empty() {
+                return Err(Error::Failed(format!("not deleted: {}", failed.join("; "))));
+            }
         }
         Ok(())
     }
 
-    /// One `ItemsDeleteAll` of at most `BATCH_MOST` ids.
-    fn delete_batch(&mut self, ids: &[&str]) -> Result<(), Error> {
+    /// As `delete_all`, answering each id's outcome, in order: a batch that
+    /// failed whole is its error for each of its ids. After one the vault
+    /// could not take (`is_transient`), no later batch is sent: each of
+    /// theirs answers that error.
+    pub(crate) fn delete_each(&mut self, ids: &[&str]) -> Vec<Result<(), Error>> {
+        let mut each = Vec::with_capacity(ids.len());
+        let mut unreached: Option<Error> = None;
+        for batch in ids.chunks(BATCH_MOST) {
+            let answer = match &unreached {
+                Some(e) => Err(e.clone()),
+                None => self.delete_batch(batch),
+            };
+            match answer {
+                Ok(answers) => each.extend(answers),
+                Err(e) => {
+                    if e.is_transient() {
+                        unreached = Some(e.clone());
+                    }
+                    each.extend(batch.iter().map(|_| Err(e.clone())));
+                }
+            }
+        }
+        each
+    }
+
+    /// One `ItemsDeleteAll` of at most `BATCH_MOST` ids: each one's outcome,
+    /// in order; an id it answers nothing for is deleted.
+    fn delete_batch(&mut self, ids: &[&str]) -> Result<Vec<Result<(), Error>>, Error> {
         let params = json!({ "vault_id": self.vault_id, "item_ids": ids });
         let b: Batch<std::collections::BTreeMap<String, Each<Value>>> =
             match self.call("ItemsDeleteAll", params, &[]) {
                 Err(Error::Failed(m)) if m.contains(NOT_ACTIVE) => {
-                    return self.each("ItemsDelete", ids);
+                    self.each("ItemsDelete", ids)?;
+                    return Ok(ids.iter().map(|_| Ok(())).collect());
                 }
                 other => other?,
             };
-        let failed: Vec<String> = b
-            .individual_responses
-            .into_iter()
-            .filter_map(|(id, a)| a.error.map(|r| self.reason(&id, Some(r), &[]).to_string()))
-            .collect();
-        if failed.is_empty() {
-            return Ok(());
-        }
-        Err(Error::Failed(format!("not deleted: {}", failed.join("; "))))
+        let mut answers = b.individual_responses;
+        Ok(ids
+            .iter()
+            .map(|id| match answers.remove(*id).and_then(|a| a.error) {
+                Some(r) => Err(self.reason(id, Some(r), &[])),
+                None => Ok(()),
+            })
+            .collect())
     }
 
     /// One `invoke` of `method`; its answer read as `T`. `secrets` are
