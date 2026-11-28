@@ -1,0 +1,43 @@
+{
+  "tree": "9c38ef4117321d9461ae0332acda6fb01302e1cd+b70246cddbd7079f",
+  "picker": "codex:01a22193-7caf-7f21-b328-78e0828d1df8:default",
+  "author": "claude-code:b5e4f798-b97c-516f-9457-45e53c201504:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/change.rs:211:9: delete field notes from struct Item expression in created",
+        "why": "The merged test checks sections in the immediate answer and after reopening, leaving room for a queued create to lose its notes.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/pending.rs:527:68: replace && with || in Log::close",
+        "why": "The deleted 60-item test checked that both successful batches left no pending entries, while the replacement’s call counts could still match if the close condition settled the wrong entries.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/pending.rs:326:9: replace <impl Projection for Reads>::name -> &str with \"xyzzy\"",
+        "why": "The merged permission test reopens a store created by the same build, so it can pass even if a renamed projection breaks reopening stores from an earlier build.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/client.rs:474:9: replace <impl Drop for Client<C>>::drop with ()",
+        "why": "The batching scenarios check request budgets and vault contents, which can stay correct even if dropping a client leaves its Core session open.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "removed_tests": {
+    "rust": [
+      "tests/pending.rs:493: a_waiting_create_is_read_with_its_sections",
+      "tests/pending.rs:697: pushing_10_queued_creates_is_one_create_all_of_one_read_and_one_write",
+      "tests/pending.rs:749: pushing_60_queued_deletes_is_two_delete_all",
+      "tests/pending.rs:924: every_file_beside_the_copy_is_the_owners_alone_after_a_write_waits",
+      "tests/pending.rs:934: a_pending_file_left_readable_by_others_is_the_owners_alone_once_opened"
+    ]
+  },
+  "added_lines": 19
+}

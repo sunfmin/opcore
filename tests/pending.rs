@@ -163,6 +163,7 @@ fn a_write_the_vault_cannot_take_is_answered_at_once_and_read_with_its_result() 
             made[0].sections, t.sections,
             "{name}: answered with its sections"
         );
+        assert_eq!(made[0].notes, t.notes, "{name}: answered with its notes");
         fail(&stand);
         let edited = c
             .edit(&ids[0], &template("a2", "VALUE-A2", "VALUE-AG"))
@@ -187,6 +188,7 @@ fn a_write_the_vault_cannot_take_is_answered_at_once_and_read_with_its_result() 
             let d = c.find("d").unwrap().unwrap();
             assert_eq!(d.id, made[0].id, "{name}");
             assert_eq!(d.sections, t.sections, "{name}: read with its sections");
+            assert_eq!(d.notes, t.notes, "{name}: read with its notes");
             let a = c.find(&ids[0]).unwrap().unwrap();
             assert_eq!(a.fields[0].value, "VALUE-A2", "{name}");
             assert!(c.find(&ids[1]).unwrap().is_none(), "{name}");

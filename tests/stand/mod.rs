@@ -99,6 +99,8 @@ pub struct Vault {
     pub refuse: Option<(String, Value)>,
     /// What the calls since the last `Stand::calls` spent.
     pub spent: Budget,
+    /// The id of each Client released, in order.
+    pub released: Vec<String>,
     /// The Client signed in last has made no vault call yet.
     first: bool,
     /// How many items it made: each new id is the next number.
@@ -354,5 +356,7 @@ impl Core for Stand {
         Ok(answer.to_string())
     }
 
-    fn release_client(&mut self, _id: &str) {}
+    fn release_client(&mut self, id: &str) {
+        self.0.borrow_mut().released.push(id.into());
+    }
 }
