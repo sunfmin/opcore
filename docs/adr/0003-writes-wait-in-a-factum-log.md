@@ -17,8 +17,8 @@ Felix, 2026-11-27, the day the account's daily requests ran out:
   title), each with what it was; an archive or delete; the base version.
 - **Read**: `items` and `find` apply the pending operations (a create has a
   local id until pushed, a removal hides its item); `pending` lists them.
-- **Pushed** by each Sync that reaches the vault, after its list: one item
-  at a time, in order, each replayed on the current item. The answer
+- **Pushed** by each Sync that reaches the vault, after its list, in
+  batched rounds (ADR 0004), each replayed on the current item. The answer
   replaces the Copy's entry, no read back. A push the vault cannot take
   waits on factum's backoff; one it refuses is dropped with a warning.
 - **A create at most once**: marked attempted before its call; an attempted

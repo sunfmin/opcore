@@ -1,9 +1,20 @@
 {
+  "52655283c5d3": {
+    "mark": "not",
+    "sentence": "**Counted**: the stand-in Core sums what each call spends, by ADR 0001's table (`tests/stand/mod.rs`, which `tests/budget.rs` checks against it); every test of the Client, the Copy and the pending writes asserts it, and `tests/budget.rs` writes each operation's to `docs/budget.md`, failing when the file is stale.",
+    "source": "docs/adr/0004-a-push-batches-each-round.md:27",
+    "why": "says how the tests count the Budget, not what the system keeps; least-budget and push-batches-writes are the promises"
+  },
   "56e79a1b0646": {
     "mark": "not",
     "sentence": "**The host's `http_request` reaches only `https://*.1password.com`.**",
     "source": "docs/adr/0001-the-1password-core-in-wasmi.md:51",
     "why": "the same promise as CLAUDE.md:9 (http-only-1password), registered there"
+  },
+  "5c6b5af0acbf": {
+    "mark": "promise",
+    "sentence": "**Pushed** by each Sync that reaches the vault, after its list, in rounds: each round replays every item's first pending write on the current item, so one item's writes reach the vault in order, each after the one before it; across items no order holds.",
+    "source": "docs/adr/0003-writes-wait-in-a-factum-log.md:20"
   },
   "664686385efc": {
     "mark": "promise",

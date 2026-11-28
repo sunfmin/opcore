@@ -9,7 +9,8 @@
 //!
 //! A write that cannot reach the vault waits in the pending writes beside
 //! it (ADR 0003, `pending`), and reads answer the Copy with them applied;
-//! each Sync that reaches the vault pushes them.
+//! each Sync that reaches the vault pushes them, a round's creates and
+//! deletes each one batch call.
 use crate::change::{Change, created};
 use crate::client::{Client, Error};
 use crate::core::{Core, Wasm};
@@ -495,7 +496,7 @@ impl<C: Core> Copy<C> {
         };
         let pushed = log.read().and_then(|r| {
             let mut taken: BTreeSet<String> = r.ids.into_keys().collect();
-            log.push(|s, op| self.replay(s, op, &mut taken))
+            log.push(|round| self.replay(round, &mut taken))
         });
         self.view = None;
         if let Err(e) = pushed {
@@ -609,47 +610,129 @@ fn view(held: &BTreeMap<String, Item>, reading: Reading) -> View {
     }
 }
 
-/// A Sync's push of one pending operation at a time, on the items it found.
+/// A Sync's push of the pending operations, a round at a time (`Log::push`),
+/// on the items it found.
 impl<C: Core> Copy<C> {
-    /// Replays `p` on the vault's current item. A create that may have been
-    /// made already is first looked for (title and tag, an item no other
-    /// create took, ids in `taken`): found, it is taken, never made twice.
-    fn replay(&mut self, s: &Stream, p: &Pending, taken: &mut BTreeSet<String>) -> Pushed {
-        let Some(id) = s.vault_id.clone() else {
-            let Op::Create { params, .. } = &p.op else {
-                return self.refused(p, &p.id, "its create was refused".into());
-            };
-            let tag = &self.tag;
-            let found = p.attempted().then(|| {
-                self.held.items.values().find(|i| {
-                    i.title == params.title
-                        && i.tags.iter().any(|t| t == tag)
-                        && !taken.contains(&i.id)
-                })
-            });
-            if let Some(Some(i)) = found {
-                taken.insert(i.id.clone());
-                return Pushed::Done(Some(i.id.clone()));
-            }
-            let made = self.call(|c| c.create_all(std::slice::from_ref(params)));
-            return match made.map(|mut m| m.remove(0)) {
-                Ok(item) => {
-                    let id = item.id.clone();
-                    taken.insert(id.clone());
-                    keep(&mut self.held.items, &self.tag, item);
-                    Pushed::Done(Some(id))
+    /// Replays one round, each stream's first pending operation, on the
+    /// vault's current items, answering what each came to, in order. Its
+    /// creates are one `ItemsCreateAll` and its deletes one `ItemsDeleteAll`
+    /// per `BATCH_MOST` ids; each item's outcome is read from the answer,
+    /// so one refused leaves the others landed. Once the vault cannot be
+    /// reached, the rest of the round waits, calling nothing.
+    fn replay(
+        &mut self,
+        round: &[(&Stream, &Pending)],
+        taken: &mut BTreeSet<String>,
+    ) -> Vec<Pushed> {
+        let mut answers: Vec<Option<Pushed>> = round.iter().map(|_| None).collect();
+        let mut creates = Vec::new();
+        let mut deletes = Vec::new();
+        let mut each = Vec::new();
+        for (k, (s, p)) in round.iter().enumerate() {
+            let Some(id) = &s.vault_id else {
+                match &p.op {
+                    Op::Create { params, .. } => match self.made_before(p, params, taken) {
+                        Some(id) => answers[k] = Some(Pushed::Done(Some(id))),
+                        None => creates.push((k, params)),
+                    },
+                    _ => answers[k] = Some(self.refused(p, &p.id, "its create was refused".into())),
                 }
-                Err(e) => self.verdict(p, &params.title, e),
+                continue;
             };
-        };
-        let Some(current) = self.held.items.get(&id).cloned() else {
-            return match &p.op {
-                // Gone already: what a removal asks.
-                Op::Archive { .. } | Op::Delete { .. } => Pushed::Done(None),
-                _ => self.refused(p, &id, Error::NoItem(id.clone()).to_string()),
+            let Some(current) = self.held.items.get(id).cloned() else {
+                answers[k] = Some(match &p.op {
+                    // Gone already: what a removal asks.
+                    Op::Archive { .. } | Op::Delete { .. } => Pushed::Done(None),
+                    _ => self.refused(p, id, Error::NoItem(id.clone()).to_string()),
+                });
+                continue;
             };
-        };
-        let title = current.title.clone();
+            match &p.op {
+                Op::Delete { .. } => deletes.push((k, current)),
+                Op::Edit { .. } | Op::Archive { .. } => each.push((k, current)),
+                Op::Create { .. } => answers[k] = Some(Pushed::Done(None)),
+            }
+        }
+        let mut unreached: Option<String> = None;
+        if !creates.is_empty() {
+            let params: Vec<ItemParams> = creates.iter().map(|(_, p)| (*p).clone()).collect();
+            let made = match self.call(|c| c.create_each(&params)) {
+                Ok(made) => made,
+                Err(e) => params.iter().map(|_| Err(e.clone())).collect(),
+            };
+            for ((k, params), made) in creates.into_iter().zip(made) {
+                let answer = match made {
+                    Ok(item) => {
+                        let id = item.id.clone();
+                        taken.insert(id.clone());
+                        keep(&mut self.held.items, &self.tag, item);
+                        Pushed::Done(Some(id))
+                    }
+                    Err(e) => self.verdict(round[k].1, &params.title, e),
+                };
+                answers[k] = Some(waits(answer, &mut unreached));
+            }
+        }
+        // The Core v0.4.1 has no batch of edits or archives (ADR 0001): one
+        // `ItemsPut` or `ItemsArchive` each.
+        for (k, current) in each {
+            let p = round[k].1;
+            let answer = match &unreached {
+                Some(why) => Pushed::Waits(why.clone()),
+                None => self.put_or_archive(p, current),
+            };
+            answers[k] = Some(waits(answer, &mut unreached));
+        }
+        if let Some(why) = &unreached {
+            for (k, _) in &deletes {
+                answers[*k] = Some(Pushed::Waits(why.clone()));
+            }
+        } else if !deletes.is_empty() {
+            let ids: Vec<&str> = deletes.iter().map(|(_, i)| i.id.as_str()).collect();
+            let deleted = match self.call(|c| Ok(c.delete_each(&ids))) {
+                Ok(deleted) => deleted,
+                Err(e) => ids.iter().map(|_| Err(e.clone())).collect(),
+            };
+            for ((k, item), deleted) in deletes.iter().zip(deleted) {
+                answers[*k] = Some(match deleted {
+                    Ok(()) => {
+                        self.held.items.remove(&item.id);
+                        Pushed::Done(None)
+                    }
+                    Err(e) => self.verdict(round[*k].1, &item.title, e),
+                });
+            }
+        }
+        answers
+            .into_iter()
+            .map(|a| a.expect("each answered"))
+            .collect()
+    }
+
+    /// An attempted create's item, if the Sync found one (title and tag, an
+    /// item no other create took, ids in `taken`): taken, never made twice.
+    /// The Sync's one `ItemsList` answers for every create of the round.
+    fn made_before(
+        &self,
+        p: &Pending,
+        params: &ItemParams,
+        taken: &mut BTreeSet<String>,
+    ) -> Option<String> {
+        if !p.attempted() {
+            return None;
+        }
+        let tag = &self.tag;
+        let found = self.held.items.values().find(|i| {
+            i.title == params.title && i.tags.iter().any(|t| t == tag) && !taken.contains(&i.id)
+        })?;
+        taken.insert(found.id.clone());
+        Some(found.id.clone())
+    }
+
+    /// A pending edit (one `ItemsPut` of `current` changed) or archive (one
+    /// `ItemsArchive`) of the item `current`.
+    fn put_or_archive(&mut self, p: &Pending, current: Item) -> Pushed {
+        let (id, title) = (current.id.clone(), current.title.clone());
         let answer = match &p.op {
             Op::Edit { change, .. } => {
                 let mut item = current;
@@ -665,17 +748,12 @@ impl<C: Core> Copy<C> {
                     keep(&mut self.held.items, &self.tag, put);
                 })
             }
-            Op::Archive { .. } => self.call(|c| c.archive_all(&[&id])),
-            Op::Delete { .. } => self.call(|c| c.delete_all(&[&id])),
-            Op::Create { .. } => Ok(()),
+            _ => self.call(|c| c.archive_all(&[&id])).map(|()| {
+                self.held.items.remove(&id);
+            }),
         };
         match answer {
-            Ok(()) => {
-                if matches!(p.op, Op::Archive { .. } | Op::Delete { .. }) {
-                    self.held.items.remove(&id);
-                }
-                Pushed::Done(None)
-            }
+            Ok(()) => Pushed::Done(None),
             Err(e) => self.verdict(p, &title, e),
         }
     }
@@ -697,6 +775,15 @@ impl<C: Core> Copy<C> {
         warn(&mut self.write_warnings, w);
         Pushed::Refused(why)
     }
+}
+
+/// `answer`, keeping in `unreached` why the vault could not be reached if
+/// it `Waits`: the rest of the round then calls nothing.
+fn waits(answer: Pushed, unreached: &mut Option<String>) -> Pushed {
+    if let Pushed::Waits(why) = &answer {
+        unreached.get_or_insert_with(|| why.clone());
+    }
+    answer
 }
 
 /// Seconds since the Unix epoch; 0 before it.

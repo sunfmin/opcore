@@ -32,7 +32,7 @@ A write the vault could not take (rate limit, network, 1Password unavailable), k
 _Avoid_: queue, outbox (factum's word for actions).
 
 **Push**:
-A Sync's replay of the pending writes on the vault's current items, one item at a time, in order.
+A Sync's replay of the pending writes on the vault's current items, in rounds: each round every item's first pending write, its creates and deletes batched; one item's writes in order.
 _Avoid_: flush, upload.
 
 **Local id**:

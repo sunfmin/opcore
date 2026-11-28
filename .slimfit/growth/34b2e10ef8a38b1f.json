@@ -1,0 +1,10 @@
+{
+  "tree": "fe9bf66f4cfc59715fadeffac0ec142b87c7b324+d1fba762150c532c",
+  "lines": 136,
+  "serves": "opcore#19",
+  "considered": "Client::create_all and delete_all (now built on create_each and delete_batch, not copied); Log::push_stream and the one-operation Copy::replay (deleted, replaced by the round); Client::each for archives (reused); the Sync's own ItemsList for the attempted-create lookup (reused: no new call)",
+  "reviewer": "codex:01a21f71-3c72-7a20-851f-bdd8a8e718e5:default",
+  "author": "claude-code:cfa39510-cd6d-5808-9d56-90eb5b144b27:opus",
+  "cut": "In src/client.rs, fill the remaining delete outcomes with the first transient batch error and break, removing the saved error and skipped-batch loop. In src/pending.rs, carry each claim with its folded stream state and rebuild the held list from continuing claims, removing index tracking, sorting, and removal by position. In tests/stand/mod.rs, charge through a shared success path, including when a create's answer is lost, and return the Core result directly. In tests/budget.rs, assert the mixed push's calls and spend where its row is built, removing the OnceLock and row-name lookup, and reuse the lost-create scenario from tests/pending.rs for its budget row.",
+  "answer": "Made the cuts in src/client.rs (delete_each resizes with the transient error and breaks), src/pending.rs (round of (task, stream, state), held rebuilt from the claims that go on, a finish helper), tests/stand/mod.rs (one Vault::spend on each success path, the lost create's among them; invoke returns the Core result directly) and tests/budget.rs (the push's calls and Budget asserted where its row is built; no OnceLock, no lookup). Not reused: the lost-create scenario of tests/pending.rs, because each tests/*.rs is its own crate sharing only the stand-in Core module, and a Copy scenario does not belong in the Core stand-in; the row is 12 lines and the brief asks for it."
+}
