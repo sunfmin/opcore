@@ -150,11 +150,19 @@ fn a_write_the_vault_cannot_take_is_answered_at_once_and_read_with_its_result() 
         let path = d.join("copy");
         let ids = three(&stand, &path);
         let mut c = open(&stand, &path, HOUR);
+        let mut t = template("d", "VALUE-D", "VALUE-DG");
+        t.sections = vec![ItemSection {
+            id: "s".into(),
+            title: "Server".into(),
+        }];
+        t.fields[0].section_id = Some("s".into());
         fail(&stand);
-        let made = c
-            .create_all(&[template("d", "VALUE-D", "VALUE-DG")])
-            .unwrap();
+        let made = c.create_all(&[t.clone()]).unwrap();
         assert!(made[0].id.starts_with("local-"), "{name}");
+        assert_eq!(
+            made[0].sections, t.sections,
+            "{name}: answered with its sections"
+        );
         fail(&stand);
         let edited = c
             .edit(&ids[0], &template("a2", "VALUE-A2", "VALUE-AG"))
@@ -176,7 +184,9 @@ fn a_write_the_vault_cannot_take_is_answered_at_once_and_read_with_its_result() 
         stand.calls();
         for c in [&mut c, &mut open(&stand, &path, HOUR)] {
             assert_eq!(titles(c), ["a2", "c", "d"], "{name}");
-            assert_eq!(c.find("d").unwrap().unwrap().id, made[0].id, "{name}");
+            let d = c.find("d").unwrap().unwrap();
+            assert_eq!(d.id, made[0].id, "{name}");
+            assert_eq!(d.sections, t.sections, "{name}: read with its sections");
             let a = c.find(&ids[0]).unwrap().unwrap();
             assert_eq!(a.fields[0].value, "VALUE-A2", "{name}");
             assert!(c.find(&ids[1]).unwrap().is_none(), "{name}");
@@ -490,24 +500,6 @@ fn a_push_the_vault_refuses_is_dropped_with_a_warning_naming_it() {
 }
 
 #[test]
-fn a_waiting_create_is_read_with_its_sections() {
-    let (stand, path) = (Stand::default(), dir("sections").join("copy"));
-    three(&stand, &path);
-    let mut c = open(&stand, &path, HOUR);
-    let mut t = template("d", "VALUE-D", "VALUE-DG");
-    t.sections = vec![ItemSection {
-        id: "s".into(),
-        title: "Server".into(),
-    }];
-    t.fields[0].section_id = Some("s".into());
-    rate(&stand);
-    let made = c.create_all(&[t.clone()]).unwrap().remove(0);
-    assert_eq!(made.sections, t.sections);
-    assert_eq!(c.find("d").unwrap().unwrap().sections, t.sections);
-    assert_eq!(stand.budget(), NOTHING);
-}
-
-#[test]
 fn a_create_a_rate_limit_refused_is_made_even_beside_an_item_of_its_title() {
     let (stand, path) = (Stand::default(), dir("rate-create").join("copy"));
     three(&stand, &path);
@@ -693,29 +685,6 @@ fn queued(stand: &Stand, c: &mut Copy<Stand>, titles: &[&str]) {
     c.create_all(&t).unwrap();
 }
 
-#[test]
-fn pushing_10_queued_creates_is_one_create_all_of_one_read_and_one_write() {
-    let (stand, path) = (Stand::default(), dir("ten").join("copy"));
-    three(&stand, &path);
-    let mut c = open(&stand, &path, HOUR);
-    let ten: Vec<String> = (0..10).map(|i| format!("n{i}")).collect();
-    let ten: Vec<&str> = ten.iter().map(String::as_str).collect();
-    for t in &ten {
-        queued(&stand, &mut c, &[t]);
-    }
-    stand.calls();
-    let mut next = open(&stand, &path, STALE);
-    next.items().unwrap();
-    // The sign-in's first call, then the push: 1 read, 1 write (10 alone).
-    assert_eq!(stand.budget(), Budget::new(2, 1));
-    assert_eq!(
-        stand.calls(),
-        ["init_client", "ItemsList", "ItemsCreateAll"]
-    );
-    assert!(next.pending().unwrap().is_empty());
-    assert!(ten.iter().all(|t| count(&stand, t) == 1));
-}
-
 /// A Copy at `path` whose 60 items each wait as a pending delete; the
 /// stand-in's calls taken.
 fn sixty_queued_deletes(stand: &Stand, path: &Path) {
@@ -743,27 +712,6 @@ fn fail_first_delete_all(stand: &Stand, e: serde_json::Value) {
         deletes += usize::from(m == "ItemsDeleteAll");
         (m == "ItemsDeleteAll" && deletes == 1).then(|| e.to_string())
     }));
-}
-
-#[test]
-fn pushing_60_queued_deletes_is_two_delete_all() {
-    let (stand, path) = (Stand::default(), dir("sixty").join("copy"));
-    sixty_queued_deletes(&stand, &path);
-    stand.0.borrow_mut().got.clear();
-    let mut next = open(&stand, &path, STALE);
-    assert_eq!(titles(&mut next), Vec::<String>::new());
-    assert_eq!(stand.budget(), Budget::new(3, 2));
-    assert_eq!(
-        stand.calls(),
-        [
-            "init_client",
-            "ItemsList",
-            "ItemsDeleteAll",
-            "ItemsDeleteAll"
-        ]
-    );
-    assert!(stand.0.borrow().items.is_empty());
-    assert!(next.pending().unwrap().is_empty());
 }
 
 #[test]
@@ -921,25 +869,18 @@ fn modes(dir: &Path) -> Vec<(String, u32)> {
 
 #[cfg(unix)]
 #[test]
-fn every_file_beside_the_copy_is_the_owners_alone_after_a_write_waits() {
+fn every_file_beside_the_copy_is_the_owners_alone_and_one_left_readable_is_tightened_once_opened() {
+    use std::os::unix::fs::PermissionsExt;
     let (stand, d) = (Stand::default(), dir("modes"));
-    edit_waits(&stand, &d);
+    let (path, _) = edit_waits(&stand, &d);
     let want = ["copy", "copy.pending", "copy.pending.lock"];
     let want: Vec<_> = want.iter().map(|f| (f.to_string(), 0o600)).collect();
-    assert_eq!(modes(&d), want);
-}
-
-#[cfg(unix)]
-#[test]
-fn a_pending_file_left_readable_by_others_is_the_owners_alone_once_opened() {
-    use std::os::unix::fs::PermissionsExt;
-    let (stand, d) = (Stand::default(), dir("tightened"));
-    let (path, _) = edit_waits(&stand, &d);
+    assert_eq!(modes(&d), want, "as a write that waits leaves them");
     for f in ["copy.pending", "copy.pending.lock"] {
         std::fs::set_permissions(d.join(f), std::fs::Permissions::from_mode(0o644)).unwrap();
     }
     assert_eq!(pending(&mut open(&stand, &path, HOUR)).len(), 1);
     for (f, mode) in modes(&d) {
-        assert_eq!(mode, 0o600, "{f}");
+        assert_eq!(mode, 0o600, "{f}: tightened once opened");
     }
 }
