@@ -1,0 +1,34 @@
+{
+  "tree": "cf19d3e62769a156a2fd87cb4fba451bbf8f9763+4c8ceb76d434910d",
+  "picker": "codex:01a21f74-a49c-7582-87bd-51e2f0d8739b:default",
+  "author": "claude-code:6f4947ec-6abe-5323-b4ab-84a60fc0bd7e:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/client.rs:409:27: replace match guard e.is_transient() with true in Client<C>::delete_each",
+        "why": "The multi-batch tests only cover successful deletes, so they may miss a permanent first-batch refusal incorrectly blocking the next batch.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/client.rs:409:27: replace match guard e.is_transient() with false in Client<C>::delete_each",
+        "why": "The rate-limit replay test cuts off edits, so it may miss a second delete batch being sent after the first hits a rate limit.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/pending.rs:548:38: replace > with == in Log::push",
+        "why": "The concurrent Sync test runs well below the renewal threshold, so it may miss a long-running push losing its lease when renewal is skipped.",
+        "outcome": "survived",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/pending.rs:548:38: replace > with < in Log::push",
+        "why": "The budget assertions count Core calls, so they may miss unnecessary lease writes after every short replay round.",
+        "outcome": "survived",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 246
+}

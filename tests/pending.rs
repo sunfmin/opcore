@@ -716,10 +716,10 @@ fn pushing_10_queued_creates_is_one_create_all_of_one_read_and_one_write() {
     assert!(ten.iter().all(|t| count(&stand, t) == 1));
 }
 
-#[test]
-fn pushing_60_queued_deletes_is_two_delete_all() {
-    let (stand, path) = (Stand::default(), dir("sixty").join("copy"));
-    let mut c = open(&stand, &path, HOUR);
+/// A Copy at `path` whose 60 items each wait as a pending delete; the
+/// stand-in's calls taken.
+fn sixty_queued_deletes(stand: &Stand, path: &Path) {
+    let mut c = open(stand, path, HOUR);
     let t: Vec<ItemParams> = (0..60)
         .map(|i| template(&format!("n{i}"), "VALUE-N", "VALUE-G"))
         .collect();
@@ -730,10 +730,25 @@ fn pushing_60_queued_deletes_is_two_delete_all() {
         .map(|i| i.id)
         .collect();
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-    rate(&stand);
+    rate(stand);
     c.delete_all(&ids).unwrap();
     assert_eq!(c.pending().unwrap().len(), 60);
     stand.calls();
+}
+
+/// The stand-in fails its first `ItemsDeleteAll` with `e`.
+fn fail_first_delete_all(stand: &Stand, e: serde_json::Value) {
+    let mut deletes = 0;
+    stand.0.borrow_mut().hook = Some(Box::new(move |m| {
+        deletes += usize::from(m == "ItemsDeleteAll");
+        (m == "ItemsDeleteAll" && deletes == 1).then(|| e.to_string())
+    }));
+}
+
+#[test]
+fn pushing_60_queued_deletes_is_two_delete_all() {
+    let (stand, path) = (Stand::default(), dir("sixty").join("copy"));
+    sixty_queued_deletes(&stand, &path);
     stand.0.borrow_mut().got.clear();
     let mut next = open(&stand, &path, STALE);
     assert_eq!(titles(&mut next), Vec::<String>::new());
@@ -749,6 +764,61 @@ fn pushing_60_queued_deletes_is_two_delete_all() {
     );
     assert!(stand.0.borrow().items.is_empty());
     assert!(next.pending().unwrap().is_empty());
+}
+
+#[test]
+fn a_delete_batch_the_vault_cannot_take_sends_no_later_batch_and_all_wait() {
+    let (stand, path) = (Stand::default(), dir("sixty-rate").join("copy"));
+    sixty_queued_deletes(&stand, &path);
+    fail_first_delete_all(
+        &stand,
+        json!({"name": "RateLimitExceeded", "message": "100 of 100 writes this hour"}),
+    );
+    let mut next = open(&stand, &path, STALE);
+    next.items().unwrap();
+    assert_eq!(
+        stand.budget(),
+        SIGN_IN_AND_LIST,
+        "the refused batch spent nothing"
+    );
+    assert_eq!(
+        stand.calls(),
+        ["init_client", "ItemsList", "ItemsDeleteAll"]
+    );
+    assert_eq!(stand.0.borrow().items.len(), 60);
+    assert_eq!(next.pending().unwrap().len(), 60);
+    assert!(next.write_warnings().is_empty());
+}
+
+#[test]
+fn a_delete_batch_the_vault_refuses_is_dropped_and_the_next_batch_is_sent() {
+    let (stand, path) = (Stand::default(), dir("sixty-refused").join("copy"));
+    sixty_queued_deletes(&stand, &path);
+    fail_first_delete_all(
+        &stand,
+        json!({"name": "Unknown", "message": "vault is locked"}),
+    );
+    let mut next = open(&stand, &path, STALE);
+    next.items().unwrap();
+    assert_eq!(stand.budget(), Budget::new(2, 1, 1));
+    assert_eq!(
+        stand.calls(),
+        [
+            "init_client",
+            "ItemsList",
+            "ItemsDeleteAll",
+            "ItemsDeleteAll"
+        ]
+    );
+    // The first 50 refused and dropped; the last 10 deleted.
+    assert_eq!(stand.0.borrow().items.len(), 50);
+    assert!(next.pending().unwrap().is_empty());
+    assert_eq!(next.write_warnings().len(), 50);
+    assert!(
+        next.write_warnings()[0].contains("refused the pending delete of `n0`"),
+        "{:?}",
+        next.write_warnings()
+    );
 }
 
 #[test]
