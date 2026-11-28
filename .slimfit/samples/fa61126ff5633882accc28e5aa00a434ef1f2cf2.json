@@ -1,0 +1,41 @@
+{
+  "tip": "fa61126ff5633882accc28e5aa00a434ef1f2cf2",
+  "from": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+  "pool": 491,
+  "drawn": {
+    "rust": [
+      {
+        "name": "src/http.rs:117:34: replace match guard reused with true in Http::send",
+        "outcome": "survived"
+      },
+      {
+        "name": "src/pending.rs:419:18: replace match guard m.contains(WRONG_KEY) with true in Log::open",
+        "outcome": "killed"
+      },
+      {
+        "name": "src/private.rs:69:13: replace windows::<impl Drop for Descriptor>::drop with ()",
+        "outcome": "survived"
+      },
+      {
+        "name": "src/client.rs:172:9: replace Client<C>::with_core_to -> Result<Client<C>, Error> with Ok(Client::new())",
+        "outcome": "unviable"
+      },
+      {
+        "name": "src/copy.rs:976:51: replace / with * in age",
+        "outcome": "killed"
+      },
+      {
+        "name": "src/copy.rs:221:13: replace && with || in Copy<C>::find",
+        "outcome": "unviable"
+      },
+      {
+        "name": "src/copy.rs:145:9: replace Copy<Wasm>::open -> Copy<Wasm> with Copy::new()",
+        "outcome": "unviable"
+      },
+      {
+        "name": "src/copy.rs:887:22: replace == with != in Copy<C>::made_before",
+        "outcome": "killed"
+      }
+    ]
+  }
+}
