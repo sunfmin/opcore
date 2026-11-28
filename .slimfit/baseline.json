@@ -1,12 +1,12 @@
 {
   "suites": {
     "rust": {
-      "prod_lines": 2671,
-      "test_lines": 3028,
-      "tests": 87,
+      "prod_lines": 2812,
+      "test_lines": 3394,
+      "tests": 92,
       "failures": 0,
       "test_seconds": 0.002,
-      "covered_lines": 1589,
+      "covered_lines": 1702,
       "uncovered_lines": 0
     }
   },
@@ -19,11 +19,42 @@
       "reason": "opcore#20: the two survivors of Log::push's lease renewal (> RENEW as == or <) change nothing a fast test sees: renewal is due only after 100 s of push rounds, and a heartbeat is a local factum write no Core call nor Copy answer shows"
     }
   ],
-  "kept": [],
+  "kept": [
+    {
+      "suite": "rust",
+      "test": "opcore::pending::an_items_later_write_waits_for_its_earlier_one_while_other_items_batch",
+      "hash": "ab4a66efd9309302",
+      "reason": "Only it checks that a create queued before an item's edit batches with creates queued after that edit (d, e, f in one ItemsCreateAll, d's Put next round); the by-vault-id test edits an already-pushed item"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::pending::a_batch_the_vault_takes_but_one_of_lands_the_others_and_keeps_that_one_pending",
+      "hash": "ce01fce2db02191c",
+      "reason": "Transient per-item refusal keeps that item pending and a later Sync makes it alone; the other test's permanent refusal drops it with a warning: folding them would mix opposite outcomes of one setup"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::pending::two_processes_syncing_at_once_push_each_operation_once",
+      "hash": "919a7a6f6d31f3b5",
+      "reason": "Only it checks two processes syncing at once push each operation once; the by-vault-id test has no concurrent Sync"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::pending::a_create_a_rate_limit_refused_is_made_even_beside_an_item_of_its_title",
+      "hash": "14d7276cec99f19a",
+      "reason": "Only it checks a rate-limited create is made even when an item of its title exists (count 2, not found as a lost answer); no other test asserts that"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::pending::a_not_found_or_permission_refusal_is_not_queued",
+      "hash": "0405a360e1c18a3d",
+      "reason": "It checks a write-time not-found/permission refusal returns the error and queues nothing (no file, no warning); the push-refusal test checks a queued write refused at push, a different outcome"
+    }
+  ],
   "measured": {
     "rust": {
-      "uncovered_lines": 216,
-      "test_seconds": 3.965
+      "uncovered_lines": 213,
+      "test_seconds": 4.598
     }
   }
 }
