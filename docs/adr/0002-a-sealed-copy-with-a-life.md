@@ -1,5 +1,8 @@
 # A sealed Copy of a vault's items, answered within its Life
 
+ADR 0005 makes the Life a tool's choice beside On demand; what this one says
+of the Life holds for a tool that chooses one.
+
 Felix, 2026-11-27, control session, on this repo's plan.
 
 ## Decision
