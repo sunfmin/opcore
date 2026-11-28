@@ -67,9 +67,20 @@ pub struct Response {
 
 type Tls = StreamOwned<ClientConnection, TcpStream>;
 
-pub struct Http {
-    tls: Arc<ClientConfig>,
-    open: HashMap<(String, u16), BufReader<Tls>>,
+type Key = (String, u16);
+
+/// Opens a connection to a host and port: TLS over TCP, or a test's script.
+pub trait Dial {
+    type Conn: Read + Write;
+    fn dial(&self, key: &Key) -> std::io::Result<Self::Conn>;
+}
+
+/// Dials `*.1password.com` over TLS.
+pub struct TlsDial(Arc<ClientConfig>);
+
+pub struct Http<D: Dial = TlsDial> {
+    dial: D,
+    open: HashMap<Key, BufReader<D::Conn>>,
 }
 
 impl Http {
@@ -84,11 +95,13 @@ impl Http {
                 .with_root_certificates(roots)
                 .with_no_client_auth();
         Http {
-            tls: Arc::new(tls),
+            dial: TlsDial(Arc::new(tls)),
             open: HashMap::new(),
         }
     }
+}
 
+impl<D: Dial> Http<D> {
     /// Sends one request to an allowed URL and reads its whole answer. A
     /// kept connection the server has closed is opened again once.
     pub fn send(
@@ -129,14 +142,9 @@ impl Http {
         })
     }
 
-    fn exchange(
-        &mut self,
-        key: &(String, u16),
-        head: &[u8],
-        body: &[u8],
-    ) -> Result<(Response, bool), Fresh> {
+    fn exchange(&mut self, key: &Key, head: &[u8], body: &[u8]) -> Result<(Response, bool), Fresh> {
         if !self.open.contains_key(key) {
-            let c = self.connect(key).map_err(Fresh::Io)?;
+            let c = self.dial.dial(key).map_err(Fresh::Io)?;
             self.open.insert(key.clone(), BufReader::new(c));
         }
         let conn = self.open.get_mut(key).expect("just opened");
@@ -147,10 +155,13 @@ impl Http {
             .map_err(|_| Fresh::Stale)?;
         read_response(conn)
     }
+}
 
-    fn connect(&self, (host, port): &(String, u16)) -> std::io::Result<Tls> {
+impl Dial for TlsDial {
+    type Conn = Tls;
+    fn dial(&self, (host, port): &Key) -> std::io::Result<Tls> {
         let name = ServerName::try_from(host.clone()).map_err(std::io::Error::other)?;
-        let conn = ClientConnection::new(self.tls.clone(), name).map_err(std::io::Error::other)?;
+        let conn = ClientConnection::new(self.0.clone(), name).map_err(std::io::Error::other)?;
         let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), *port))?
             .next()
             .ok_or_else(|| std::io::Error::other("no address"))?;
@@ -292,6 +303,62 @@ mod tests {
             .err()
             .unwrap();
         assert!(e.starts_with("refused http://my.1password.com/"), "{e}");
+    }
+
+    /// Each dial answers the next script, then the end of the connection.
+    struct Script(std::cell::RefCell<Vec<&'static str>>);
+
+    impl Dial for Script {
+        type Conn = Answers;
+        fn dial(&self, _: &Key) -> std::io::Result<Answers> {
+            Ok(Answers(self.0.borrow_mut().remove(0).as_bytes()))
+        }
+    }
+
+    /// Reads its answer; takes whatever is written.
+    struct Answers(&'static [u8]);
+
+    impl Read for Answers {
+        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+            self.0.read(b)
+        }
+    }
+
+    impl Write for Answers {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn scripted(answers: &[&'static str]) -> Http<Script> {
+        Http {
+            dial: Script(std::cell::RefCell::new(answers.to_vec())),
+            open: HashMap::new(),
+        }
+    }
+
+    const OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    const URL: &str = "https://my.1password.com/";
+
+    #[test]
+    fn only_a_kept_connection_closed_unanswered_is_dialed_again() {
+        // The kept connection is closed after its first answer: the second
+        // request is sent again on a new one.
+        let mut http = scripted(&[OK, OK, ""]);
+        let h = Headers::new();
+        for _ in 0..2 {
+            assert_eq!(http.send("GET", URL, &h, b"").unwrap().body, b"ok");
+        }
+        assert_eq!(http.dial.0.borrow().len(), 1);
+        // A new connection closed unanswered is not: the request may have
+        // been done, so it fails, and the next script is left undialed.
+        let mut http = scripted(&["", OK]);
+        let e = http.send("POST", URL, &h, b"x").err().unwrap();
+        assert!(e.starts_with("POST https://my.1password.com/: "), "{e}");
+        assert_eq!(http.dial.0.borrow().len(), 1);
     }
 
     fn answer(raw: &str) -> (Response, bool) {
