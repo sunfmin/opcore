@@ -15,6 +15,20 @@ pub fn create(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     file.sync_all()
 }
 
+/// Opens `path` to read and write, created if missing, and makes it
+/// owner-only: one a tool or an older opcore left readable by others is
+/// tightened here.
+pub fn open(path: &Path) -> std::io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    restrict(&file)?;
+    Ok(file)
+}
+
 #[cfg(unix)]
 fn restrict(file: &File) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;

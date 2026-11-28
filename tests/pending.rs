@@ -902,3 +902,44 @@ fn a_batch_item_the_vault_refuses_is_dropped_alone_with_a_warning() {
     };
     assert!(w.contains("refused the pending create of `e`"), "{w}");
 }
+
+/// Each file in `dir` and its mode.
+#[cfg(unix)]
+fn modes(dir: &Path) -> Vec<(String, u32)> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut modes: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|f| {
+            let f = f.unwrap();
+            let mode = f.metadata().unwrap().permissions().mode() & 0o777;
+            (f.file_name().to_string_lossy().into_owned(), mode)
+        })
+        .collect();
+    modes.sort();
+    modes
+}
+
+#[cfg(unix)]
+#[test]
+fn every_file_beside_the_copy_is_the_owners_alone_after_a_write_waits() {
+    let (stand, d) = (Stand::default(), dir("modes"));
+    edit_waits(&stand, &d);
+    let want = ["copy", "copy.pending", "copy.pending.lock"];
+    let want: Vec<_> = want.iter().map(|f| (f.to_string(), 0o600)).collect();
+    assert_eq!(modes(&d), want);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pending_file_left_readable_by_others_is_the_owners_alone_once_opened() {
+    use std::os::unix::fs::PermissionsExt;
+    let (stand, d) = (Stand::default(), dir("tightened"));
+    let (path, _) = edit_waits(&stand, &d);
+    for f in ["copy.pending", "copy.pending.lock"] {
+        std::fs::set_permissions(d.join(f), std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    assert_eq!(pending(&mut open(&stand, &path, HOUR)).len(), 1);
+    for (f, mode) in modes(&d) {
+        assert_eq!(mode, 0o600, "{f}");
+    }
+}
