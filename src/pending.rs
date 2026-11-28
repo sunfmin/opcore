@@ -17,6 +17,7 @@
 use crate::change::Change;
 use crate::client::Error;
 use crate::item::ItemParams;
+use crate::private;
 use factum::{
     Aggregate, By, ClaimedTask, Command, Decision, Engine, Event, Instant, Model, Next, Process,
     Progress, Projection, Rejection, RetryPolicy, RowOp, StreamId, SystemClock, Table, TaskType,
@@ -26,7 +27,6 @@ use factum_sealed::SealedStore;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -317,6 +317,13 @@ impl Projection for Reads {
     }
 }
 
+/// The lock factum-sealed takes on the file at `path`: `<path>.lock`.
+fn lock_of(path: &Path) -> PathBuf {
+    let mut lock = path.as_os_str().to_owned();
+    lock.push(".lock");
+    lock.into()
+}
+
 /// The local id of the create recorded in stream `id`.
 fn local_id(id: Uuid) -> String {
     format!("{LOCAL}{id}")
@@ -357,6 +364,11 @@ impl Log {
     pub(crate) fn open(path: &Path, key: [u8; 32]) -> Result<Log, Error> {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(|e| fail(path, e))?;
+        }
+        // Owner-only before factum-sealed opens them: it creates with the
+        // umask's mode, and keeps the mode of a file that is there.
+        for file in [path.to_path_buf(), lock_of(path)] {
+            private::open(&file).map_err(|e| fail(&file, e))?;
         }
         let store = SealedStore::open(path, key).map_err(|e| match e.to_string() {
             m if m.contains(WRONG_KEY) => Error::OtherToken(path.display().to_string()),
@@ -456,9 +468,7 @@ impl Log {
         let path = self.path.clone();
         // Closed first: a lock this process holds on the file stops its own.
         drop(self);
-        let mut lock = path.clone().into_os_string();
-        lock.push(".lock");
-        let Ok(lock) = File::options().append(true).create(true).open(lock) else {
+        let Ok(lock) = private::open(&lock_of(&path)) else {
             return Ok(ids);
         };
         // Under the lock every write takes (factum-sealed's), the file is whole.
