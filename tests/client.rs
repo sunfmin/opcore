@@ -12,7 +12,7 @@ fn signed_in() -> (Client<Stand>, Stand) {
     let client = Client::with_core(stand.clone(), TOKEN, "scratch").unwrap();
     assert_eq!(client.vault_id(), "v1");
     // The sign-in's first vault call is the `VaultsList`.
-    assert_eq!(stand.budget(), Budget::new(2, 0, 1));
+    assert_eq!(stand.budget(), Budget::new(1, 0));
     assert_eq!(stand.calls(), ["init_client", "VaultsList"]);
     (client, stand)
 }
@@ -23,11 +23,11 @@ fn a_sign_in_to_a_known_vault_id_lists_no_vaults() {
     let mut c = Client::with_core_to(stand.clone(), TOKEN, "scratch", Some("v1")).unwrap();
     assert_eq!(c.vault_id(), "v1");
     assert_eq!(c.list("t").unwrap(), []);
-    assert_eq!(stand.budget(), Budget::new(1, 0, 1));
+    assert_eq!(stand.budget(), Budget::new(1, 0));
     assert_eq!(stand.calls(), ["init_client", "ItemsList"]);
     let c = Client::with_core_to(stand.clone(), TOKEN, "scratch", None).unwrap();
     assert_eq!(c.vault_id(), "v1");
-    assert_eq!(stand.budget(), Budget::new(2, 0, 1));
+    assert_eq!(stand.budget(), Budget::new(1, 0));
     assert_eq!(stand.calls(), ["init_client", "VaultsList"]);
 }
 
@@ -61,7 +61,7 @@ fn template(title: &str, value: &str) -> ItemParams {
 fn creating_n_is_one_batch_call_and_nothing_is_read_back() {
     let (mut c, stand) = signed_in();
     let made = three(&mut c);
-    assert_eq!(stand.budget(), Budget::new(1, 1, 0));
+    assert_eq!(stand.budget(), Budget::new(1, 1));
     assert_eq!(stand.calls(), ["ItemsCreateAll"]);
     assert_eq!(
         made.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
@@ -124,7 +124,7 @@ fn an_edit_puts_once_on_the_current_version_and_reads_nothing_back() {
     let id = c.create_all(&[template("a", "va")]).unwrap().remove(0).id;
     stand.calls();
     let edited = c.edit(&id, &template("a2", "va2")).unwrap();
-    assert_eq!(stand.budget(), Budget::new(2, 1, 0));
+    assert_eq!(stand.budget(), Budget::new(2, 1));
     assert_eq!(stand.calls(), ["ItemsGetAll", "ItemsPut"]);
     assert_eq!((edited.title.as_str(), edited.version), ("a2", 2));
     assert_eq!(edited.fields[0].value, "va2");
@@ -137,14 +137,14 @@ fn removing_n_is_one_delete_all_or_an_archive_each() {
     let ids: Vec<&str> = made.iter().map(|i| i.id.as_str()).collect();
     stand.calls();
     c.delete_all(&ids[..2]).unwrap();
-    assert_eq!(stand.budget(), Budget::new(1, 1, 0));
+    assert_eq!(stand.budget(), Budget::new(1, 1));
     assert_eq!(stand.calls(), ["ItemsDeleteAll"]);
     c.archive_all(&ids[2..]).unwrap();
-    assert_eq!(stand.budget(), Budget::new(2, 1, 0));
+    assert_eq!(stand.budget(), Budget::new(2, 1));
     assert_eq!(stand.calls(), ["ItemsArchive"]);
     // The Core refuses a batch holding an archived item: each is deleted alone.
     c.delete_all(&ids[2..]).unwrap();
-    assert_eq!(stand.budget(), Budget::new(2, 1, 0));
+    assert_eq!(stand.budget(), Budget::new(2, 1));
     assert_eq!(stand.calls(), ["ItemsDeleteAll", "ItemsDelete"]);
     assert!(stand.0.borrow().archived.is_empty());
     assert_eq!(c.list("t").unwrap(), []);
@@ -202,11 +202,7 @@ fn a_batch_answering_fewer_items_than_asked_is_a_failure() {
         .create_all(&[template("a", "va"), template("b", "vb")])
         .unwrap_err();
     assert!(e.to_string().contains("created 1 of 2 items"), "{e}");
-    assert_eq!(
-        stand.budget(),
-        Budget::new(1, 1, 0),
-        "the call made its items"
-    );
+    assert_eq!(stand.budget(), Budget::new(1, 1), "the call made its items");
 }
 
 #[test]
@@ -274,7 +270,7 @@ fn reading_or_deleting_82_is_a_batch_call_of_50_then_one_of_32() {
     assert_eq!(sizes, [50, 32]);
     assert_eq!(items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ids);
     c.delete_all(&ids).unwrap();
-    assert_eq!(stand.budget(), Budget::new(2, 2, 0));
+    assert_eq!(stand.budget(), Budget::new(2, 2));
     assert_eq!(stand.calls(), ["ItemsDeleteAll", "ItemsDeleteAll"]);
     assert_eq!(c.list("t").unwrap(), []);
 }

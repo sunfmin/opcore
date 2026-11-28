@@ -372,7 +372,7 @@ impl<C: Core> Copy<C> {
     }
 
     /// Sends what is staged (ADR 0006): each item's writes folded into one,
-    /// all in one Sync, so one sign-in, one of the account's requests: one
+    /// all in one Sync, so one sign-in: one
     /// `ItemsList`, one `ItemsGetAll` of what changed and of the items to
     /// edit, the creates in one `ItemsCreateAll`, one `ItemsPut` per item
     /// edited, the deletes in one `ItemsDeleteAll` per `BATCH_MOST`. When
