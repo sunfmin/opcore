@@ -20,8 +20,12 @@ _Avoid_: quota, rate (the account's daily request limit is separate).
 The sealed local copy of a vault's items, kept by item id with each item's version; derived from the vault, never its truth.
 _Avoid_: cache (it answers whole commands, not single lookups), mirror.
 
+**On demand**:
+A Copy's reads sync only when the tool asks (`sync`), when there is no Copy, or when a `find` misses (once a process); never because of its age. The tool chooses it or a Life.
+_Avoid_: lazy, manual sync.
+
 **Life**:
-How long a Copy answers without a sync, set by the tool that keeps it.
+How long a Copy answers without a sync, set by the tool that keeps it instead of On demand.
 _Avoid_: TTL.
 
 **Sync**:

@@ -1,5 +1,7 @@
 //! The Copy (ADR 0002): the items a tool tags with its own name, sealed on
-//! disk, answered with no network within its Life. A Sync is one `list` and
+//! disk, answered with no network on demand (ADR 0005) or within its Life.
+//! On demand, a read syncs only with no Copy, or at a `find` that misses
+//! (once a process); its warning names the command that pushes what waits. A Sync is one `list` and
 //! one `get_all` of what changed; a write keeps what the Client answered.
 //! The vault's items without the tag that a Sync listed are kept in memory
 //! only (`others`), never sealed: they are not the Copy's. The Copy keeps
@@ -70,6 +72,25 @@ pub struct PendingWrite {
     pub write: &'static str,
 }
 
+/// When the Copy's reads sync (ADR 0005), the tool's choice. A `Duration`
+/// is a Life.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Syncs {
+    /// Never because of age: only `sync`, with no Copy that opens, or at a
+    /// `find` that misses, once a process. `push` is the tool's command that
+    /// syncs (`optokens --fresh`), which a read's warning names while
+    /// pending writes wait.
+    OnDemand { push: String },
+    /// Synced at a read past this long after the last Sync.
+    Life(Duration),
+}
+
+impl From<Duration> for Syncs {
+    fn from(life: Duration) -> Syncs {
+        Syncs::Life(life)
+    }
+}
+
 /// The Copy with its pending writes applied, as reads answer it.
 struct View {
     items: BTreeMap<String, Item>,
@@ -82,12 +103,14 @@ pub struct Copy<C: Core = Wasm> {
     path: PathBuf,
     sealer: Sealer,
     tag: String,
-    life: Duration,
+    syncs: Syncs,
+    /// This process tried a Sync: on demand, a miss syncs no more.
+    tried: bool,
     held: Held,
     /// The untagged items the last Sync of this process listed.
     others: Option<Vec<Listed>>,
     session: Session<C>,
-    /// Why the last read answered from a Copy past its Life.
+    /// Why the last read answered from a Copy as held, or what waits.
     warning: Option<String>,
     /// The pending writes' file and key, and the log once opened.
     log_path: PathBuf,
@@ -103,14 +126,21 @@ pub struct Copy<C: Core = Wasm> {
 
 impl Copy<Wasm> {
     /// `tool`'s Copy of the items it tags `tool` in `vault`, kept at `path`
-    /// and answered without a sync for `life` after the last. A file that
-    /// does not open (another token, vault or tool, damage, an older format)
-    /// is an empty Copy, which the first answer syncs. Signs in only when it
-    /// syncs or writes. Its pending writes are kept at `path` + `.pending`.
-    pub fn open(path: &Path, token: &str, vault: &str, tool: &str, life: Duration) -> Copy<Wasm> {
+    /// whose reads sync as `syncs` says (`Syncs`; a `Duration`, its Life).
+    /// A file that does not open (another token, vault or tool, damage, an
+    /// older format) is an empty Copy, which the first answer syncs. Signs
+    /// in only when it syncs or writes. Its pending writes are kept at
+    /// `path` + `.pending`.
+    pub fn open(
+        path: &Path,
+        token: &str,
+        vault: &str,
+        tool: &str,
+        syncs: impl Into<Syncs>,
+    ) -> Copy<Wasm> {
         let (t, v) = (token.to_string(), vault.to_string());
         let sign_in = Box::new(move |known: Option<&str>| Client::sign_in_to(&t, &v, known));
-        Copy::with(path, token, vault, tool, life, sign_in)
+        Copy::with(path, token, vault, tool, syncs.into(), sign_in)
     }
 }
 
@@ -122,12 +152,12 @@ impl<C: Core + 'static> Copy<C> {
         token: &str,
         vault: &str,
         tool: &str,
-        life: Duration,
+        syncs: impl Into<Syncs>,
     ) -> Copy<C> {
         let (t, v) = (token.to_string(), vault.to_string());
         let sign_in =
             Box::new(move |known: Option<&str>| Client::with_core_to(core, &t, &v, known));
-        Copy::with(path, token, vault, tool, life, sign_in)
+        Copy::with(path, token, vault, tool, syncs.into(), sign_in)
     }
 }
 
@@ -137,7 +167,7 @@ impl<C: Core> Copy<C> {
         token: &str,
         vault: &str,
         tool: &str,
-        life: Duration,
+        syncs: Syncs,
         sign_in: SignIn<C>,
     ) -> Copy<C> {
         let sealer = Sealer::new(token, &format!("{tool}'s copy of 1Password vault {vault}"));
@@ -153,7 +183,8 @@ impl<C: Core> Copy<C> {
             path: path.to_path_buf(),
             sealer,
             tag: tool.to_string(),
-            life,
+            syncs,
+            tried: false,
             held,
             others: None,
             session: Session::Out(sign_in),
@@ -168,22 +199,28 @@ impl<C: Core> Copy<C> {
     }
 
     /// Every item of the Copy, by id, its pending writes applied; synced
-    /// first if past its Life, or as held if that Sync fails (`warning`).
+    /// first if there is no Copy or it is past its Life, or as held if that
+    /// Sync fails (`warning`).
     pub fn items(&mut self) -> Result<Vec<&Item>, Error> {
+        self.current()?;
         Ok(self.answer()?.items.values().collect())
     }
 
     /// The item with id (a local id among them) or title `query`, if the
-    /// Copy holds one, its pending writes applied; synced first if past its
-    /// Life, or as held if that Sync fails (`warning`).
+    /// Copy holds one, its pending writes applied; synced first as `items`
+    /// is. On demand, a miss syncs once a process, then answers; as held,
+    /// with a warning, if that Sync fails.
     pub fn find(&mut self, query: &str) -> Result<Option<&Item>, Error> {
-        let view = self.answer()?;
-        let items = &view.items;
-        let mapped = items.get(Log::vault_id_of(query, &view.ids));
-        Ok(items
-            .get(query)
-            .or(mapped)
-            .or_else(|| items.values().find(|i| i.title == query)))
+        self.current()?;
+        let on_demand = matches!(self.syncs, Syncs::OnDemand { .. });
+        if on_demand
+            && !self.tried
+            && lookup(self.view()?, query).is_none()
+            && let Err(e) = self.sync()
+        {
+            self.stale(&e.to_string());
+        }
+        Ok(lookup(self.answer()?, query))
     }
 
     /// The items with writes not in the vault yet, in the order they wait,
@@ -200,12 +237,13 @@ impl<C: Core> Copy<C> {
         self.others.as_deref()
     }
 
-    /// Why the last `items` or `find` answered from the Copy as held, past
-    /// its Life, which it also wrote to stderr: the Sync failed (now, or
+    /// Why the last `items` or `find` answered from the Copy as held, which
+    /// it also wrote to stderr: the Sync failed (now, or, with a Life,
     /// within one Life before, when it is not tried again). Names the
     /// failure and the Copy's age, never a value. Or, as well, that it left
     /// out the pending writes another token sealed, naming their file
-    /// (`Error::OtherToken`). `None`, a current answer.
+    /// (`Error::OtherToken`); or, on demand, that pending writes wait, and
+    /// the tool's command that pushes them. `None`, a current answer.
     pub fn warning(&self) -> Option<&str> {
         self.warning.as_deref()
     }
@@ -218,26 +256,57 @@ impl<C: Core> Copy<C> {
         &self.write_warnings
     }
 
-    /// What a read answers: `within_life`, then the view, warning (stderr
-    /// and `warning`) if it left out another token's pending writes.
+    /// A read's first step: its warning cleared, then a Sync if there is
+    /// no Copy, or, with a Life, `within_life`.
+    fn current(&mut self) -> Result<(), Error> {
+        self.warning = None;
+        match self.syncs {
+            Syncs::Life(life) => self.within_life(life),
+            Syncs::OnDemand { .. } if self.held.synced_at == 0 => self.sync(),
+            Syncs::OnDemand { .. } => Ok(()),
+        }
+    }
+
+    /// What a read answers: the view, warning (stderr and `warning`) if it
+    /// left out another token's pending writes, and, on demand, while any
+    /// wait, of the command that pushes them.
     fn answer(&mut self) -> Result<&View, Error> {
-        self.within_life()?;
-        self.view()?;
-        if let Some(w) = &self.left_out {
-            eprintln!("warning: {w}");
-            let both = |b| format!("{b}; {w}");
-            self.warning = Some(self.warning.take().map_or_else(|| w.clone(), both));
+        let waiting = self.view()?.pending.len();
+        if let Some(w) = self.left_out.clone() {
+            self.warn(w);
+        }
+        if let (Syncs::OnDemand { push }, 1..) = (&self.syncs, waiting) {
+            let w = format!(
+                "{waiting} pending write(s) wait in `{}`; `{push}` pushes them",
+                self.log_path.display()
+            );
+            self.warn(w);
         }
         self.view()
     }
 
+    /// `w` on stderr, and in `warning` after what it holds.
+    fn warn(&mut self, w: String) {
+        eprintln!("warning: {w}");
+        let both = |b| format!("{b}; {w}");
+        self.warning = Some(self.warning.take().map_or_else(|| w.clone(), both));
+    }
+
+    /// The read answers from the Copy as held, the Sync having failed for `why`.
+    fn stale(&mut self, why: &str) {
+        let w = format!(
+            "1Password could not be synced ({why}); answering from the local copy synced {} ago",
+            age(now().saturating_sub(self.held.synced_at))
+        );
+        self.warn(w);
+    }
+
     /// Past its Life, a Sync; one that fails leaves the Copy as held, with
     /// a warning, if it ever synced. No Sync within a Life of one failed.
-    fn within_life(&mut self) -> Result<(), Error> {
-        self.warning = None;
+    fn within_life(&mut self, life: Duration) -> Result<(), Error> {
         let now = now();
         let synced = self.held.synced_at;
-        let within = |at: u64| Duration::from_secs(now.saturating_sub(at)) < self.life;
+        let within = |at: u64| Duration::from_secs(now.saturating_sub(at)) < life;
         if synced != 0 && within(synced) {
             return Ok(());
         }
@@ -257,12 +326,7 @@ impl<C: Core> Copy<C> {
                 done => return done,
             },
         };
-        let w = format!(
-            "1Password could not be synced ({why}); answering from the local copy synced {} ago",
-            age(now.saturating_sub(synced))
-        );
-        eprintln!("warning: {w}");
-        self.warning = Some(w);
+        self.stale(&why);
         Ok(())
     }
 
@@ -272,6 +336,7 @@ impl<C: Core> Copy<C> {
     /// list's untagged items are `others`. Then the pending writes due are
     /// pushed, each replayed on the item as this Sync found it.
     pub fn sync(&mut self) -> Result<(), Error> {
+        self.tried = true;
         let (tag, held) = (&self.tag, &self.held.items);
         let (listed, others, got) = with_vault(&mut self.session, &mut self.held.vault_id, |c| {
             let (listed, others) = c.list_split(tag)?;
@@ -556,6 +621,16 @@ impl<C: Core> Copy<C> {
             ))
         })
     }
+}
+
+/// The item of `view` with id (a local id among them) or title `query`.
+fn lookup<'v>(view: &'v View, query: &str) -> Option<&'v Item> {
+    let items = &view.items;
+    let mapped = items.get(Log::vault_id_of(query, &view.ids));
+    items
+        .get(query)
+        .or(mapped)
+        .or_else(|| items.values().find(|i| i.title == query))
 }
 
 /// `item` in `items` if it carries `tag`; else out of them.

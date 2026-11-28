@@ -7,8 +7,8 @@
 //! list, read, create, edit, archive and delete items, spending the least of
 //! the Budget. Items are the SDK's model (`Item`), whose correspondence to
 //! `op`'s JSON is on `item`. `Copy::open` keeps a tool's items sealed on
-//! disk and answers them with no sign-in within its Life, its pending writes
-//! applied; `Sealer` is its seal, offered for a tool's own state.
+//! disk and answers them with no sign-in on demand (docs/adr/0005) or
+//! within its Life, its pending writes applied; `Sealer` is its seal, offered for a tool's own state.
 mod change;
 mod client;
 mod copy;
@@ -21,6 +21,6 @@ mod private;
 mod sealed;
 
 pub use client::{Client, Error};
-pub use copy::{Copy, PendingWrite};
+pub use copy::{Copy, PendingWrite, Syncs};
 pub use item::{Category, FieldType, Item, ItemField, ItemParams, ItemSection, Listed};
 pub use sealed::Sealer;

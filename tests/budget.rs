@@ -4,7 +4,7 @@
 //! The costs they sum, `stand::COST`, are checked against ADR 0001's.
 mod stand;
 
-use opcore::{Client, Copy, FieldType, ItemField, ItemParams};
+use opcore::{Client, Copy, FieldType, ItemField, ItemParams, Syncs};
 use serde_json::json;
 use stand::{Budget, COST, FIRST_CALL, Stand, TOKEN, cost};
 use std::path::{Path, PathBuf};
@@ -27,6 +27,19 @@ fn dir(test: &str) -> PathBuf {
 
 fn open(stand: &Stand, path: &Path, life: Duration) -> Copy<Stand> {
     Copy::with_core(stand.clone(), path, TOKEN, "scratch", TOOL, life)
+}
+
+/// A Copy whose reads sync on demand (ADR 0005).
+fn on_demand(stand: &Stand, path: &Path) -> Copy<Stand> {
+    let push = "sesame sync".to_string();
+    Copy::with_core(
+        stand.clone(),
+        path,
+        TOKEN,
+        "scratch",
+        TOOL,
+        Syncs::OnDemand { push },
+    )
 }
 
 fn template(title: &str) -> ItemParams {
@@ -113,6 +126,30 @@ fn rows() -> Vec<Row> {
     rows.push(row("Sync, 120 items changed", &stand, || {
         open(&stand, &path, STALE).items().unwrap();
     }));
+
+    let (stand, path) = (Stand::default(), dir("on-demand"));
+    holding(&stand, &path, 3);
+    rows.push(row("Read on demand, a Copy past any Life", &stand, || {
+        let mut c = on_demand(&stand, &path);
+        c.items().unwrap();
+        c.find("i0").unwrap().unwrap();
+    }));
+
+    let (stand, path) = (Stand::default(), dir("on-demand-miss"));
+    holding(&stand, &path, 3);
+    open(&stand, &dir("on-demand-elsewhere"), HOUR)
+        .create_all(&[template("elsewhere")])
+        .unwrap();
+    rows.push(row(
+        "Find on demand, a miss: an item made on another host",
+        &stand,
+        || {
+            let mut c = on_demand(&stand, &path);
+            assert_eq!(c.items().unwrap().len(), 3);
+            c.find("elsewhere").unwrap().unwrap();
+            c.find("none").unwrap();
+        },
+    ));
 
     for (operation, n) in [("Create 1 item", 1), ("Create 10 items", 10)] {
         let (stand, path) = (Stand::default(), dir(operation));
@@ -211,7 +248,10 @@ fn calls(calls: &[String]) -> String {
         1 => format!("`{m}`"),
         n => format!("`{m}` ×{n}"),
     };
-    runs.iter().map(run).collect::<Vec<_>>().join(", ")
+    match runs.len() {
+        0 => "none".into(),
+        _ => runs.iter().map(run).collect::<Vec<_>>().join(", "),
+    }
 }
 
 fn table(rows: &[Row]) -> String {

@@ -18,13 +18,16 @@ Why it is built this way: [docs/adr/](docs/adr/).
 `create_all`, `edit`, `archive_all` and `delete_all` work on items, typed as
 the SDK models them (`src/item.rs`, which also says how each reads in `op`).
 
-`Copy::open(path, token, vault, tool, life)` keeps the items a tool tags
+`Copy::open(path, token, vault, tool, syncs)` keeps the items a tool tags
 with its own name sealed at `path`: `items` and `find` answer from disk with
-no sign-in within `life`, a Sync (past it, or `sync`) is one list and one batch
+no sign-in, `Syncs::OnDemand` however old the Copy is (a Sync only with no
+Copy, at `sync`, or at a `find` that misses, once a process), a Life (a
+`Duration`) within it. A Sync is one list and one batch
 get of what changed, signed in to the vault id the Copy keeps (no vault
 lookup), and its writes keep what the vault answered.
 
-Past its Life, a read whose Sync fails answers from the Copy with a warning on stderr
+On demand, while pending writes wait, each read's warning names the tool's
+command that pushes them (`OnDemand { push }`). Past its Life, a read whose Sync fails answers from the Copy with a warning on stderr
 (`warning`), trying no Sync for one Life; `sync` fails. `others`
 answers the vault's items without the tag that this process's last Sync
 listed (no field), kept in memory only, never on disk. `Sealer` is

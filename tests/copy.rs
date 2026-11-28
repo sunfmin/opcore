@@ -2,7 +2,7 @@
 //! Life, synced by one list and one batch get, sealed at rest (ADR 0002).
 mod stand;
 
-use opcore::{Copy, FieldType, ItemField, ItemParams, Sealer};
+use opcore::{Copy, FieldType, ItemField, ItemParams, Sealer, Syncs};
 use serde_json::json;
 use stand::{Budget, OTHER_TOKEN, Stand, TOKEN};
 use std::path::{Path, PathBuf};
@@ -605,4 +605,113 @@ fn a_copy_that_never_synced_answers_the_failure() {
             "{name}: the sign-in's VaultsList refused"
         );
     }
+}
+
+/// A Copy whose reads sync on demand (ADR 0005), its push command `sesame sync`.
+fn on_demand(stand: &Stand, path: &Path) -> Copy<Stand> {
+    let push = "sesame sync".to_string();
+    Copy::with_core(
+        stand.clone(),
+        path,
+        TOKEN,
+        "scratch",
+        TOOL,
+        Syncs::OnDemand { push },
+    )
+}
+
+const YEAR: Duration = Duration::from_secs(365 * 86400);
+
+#[test]
+fn on_demand_a_copy_synced_a_year_ago_answers_with_no_core_call_and_no_sign_in() {
+    let (stand, path) = (Stand::default(), dir("on-demand-old").join("copy"));
+    let ids = three(&stand, &path);
+    age(&path, YEAR, None);
+    let mut c = on_demand(&stand, &path);
+    assert_eq!(titles(&mut c), ["a", "b", "c"]);
+    assert_eq!(c.find(&ids[1]).unwrap().unwrap().title, "b");
+    assert_eq!(c.find("c").unwrap().unwrap().fields[0].value, "VALUE-C");
+    assert!(c.warning().is_none());
+    assert_eq!(stand.budget(), NOTHING);
+    assert_eq!(stand.calls(), Vec::<String>::new());
+}
+
+#[test]
+fn on_demand_a_miss_syncs_once_and_finds_an_item_made_elsewhere() {
+    let (stand, path) = (Stand::default(), dir("on-demand-miss").join("copy"));
+    three(&stand, &path);
+    age(&path, YEAR, None);
+    let elsewhere = dir("on-demand-miss-elsewhere").join("copy");
+    let mut other = open(&stand, &elsewhere, HOUR);
+    other.create_all(&[template("d", "VALUE-D")]).unwrap();
+    stand.calls();
+    stand.budget();
+    let mut c = on_demand(&stand, &path);
+    assert_eq!(c.find("d").unwrap().unwrap().fields[0].value, "VALUE-D");
+    assert_eq!(stand.budget(), KNOWN_AND_LIST_SPENT);
+    assert_eq!(stand.calls(), ["init_client", "ItemsList", "ItemsGetAll"]);
+    assert!(c.find("none").unwrap().is_none());
+    assert_eq!(stand.calls(), Vec::<String>::new());
+    // The next process: its first miss syncs, its second does not.
+    let mut c = on_demand(&stand, &path);
+    assert!(c.find("none").unwrap().is_none());
+    assert!(c.find("other").unwrap().is_none());
+    assert_eq!(stand.budget(), KNOWN_AND_LIST_SPENT);
+    assert_eq!(stand.calls(), KNOWN_AND_LIST);
+}
+
+#[test]
+fn on_demand_a_miss_whose_sync_fails_answers_from_the_copy_with_a_warning() {
+    let (stand, path) = (Stand::default(), dir("on-demand-miss-fails").join("copy"));
+    three(&stand, &path);
+    age(&path, 2 * HOUR, None);
+    (failures()[1].set)(&stand);
+    let mut c = on_demand(&stand, &path);
+    assert!(c.find("none").unwrap().is_none());
+    let w = c.warning().unwrap();
+    assert!(w.contains("1000 of 1000 requests used today"), "{w}");
+    assert!(w.contains("synced 2h0m ago"), "{w}");
+    assert_eq!(stand.budget(), NOTHING);
+    assert_eq!(stand.calls(), KNOWN_AND_LIST);
+    // A found item afterwards is a current answer: no warning.
+    assert_eq!(c.find("a").unwrap().unwrap().title, "a");
+    assert!(c.warning().is_none());
+}
+
+#[test]
+fn on_demand_with_no_copy_file_the_first_read_syncs_once() {
+    let (stand, path) = (Stand::default(), dir("on-demand-none").join("copy"));
+    three(&stand, &path);
+    std::fs::remove_file(&path).unwrap();
+    stand.calls();
+    let mut c = on_demand(&stand, &path);
+    assert_eq!(titles(&mut c), ["a", "b", "c"]);
+    assert_eq!(stand.budget(), SIGN_IN_AND_LIST_SPENT);
+    let got_all: Vec<String> = SIGN_IN_AND_LIST
+        .iter()
+        .chain(&["ItemsGetAll"])
+        .map(|m| m.to_string())
+        .collect();
+    assert_eq!(stand.calls(), got_all);
+    assert_eq!(titles(&mut c), ["a", "b", "c"]);
+    assert!(c.find("none").unwrap().is_none());
+    assert_eq!(stand.calls(), Vec::<String>::new());
+}
+
+#[test]
+fn on_demand_each_read_names_the_command_that_pushes_what_waits() {
+    let (stand, path) = (Stand::default(), dir("on-demand-pending").join("copy"));
+    three(&stand, &path);
+    let mut c = on_demand(&stand, &path);
+    (failures()[1].set)(&stand);
+    c.create_all(&[template("d", "VALUE-D")]).unwrap();
+    assert_eq!(titles(&mut c), ["a", "b", "c", "d"]);
+    let w = c.warning().unwrap();
+    assert!(w.contains("1 pending write(s) wait in"), "{w}");
+    assert!(w.contains("`sesame sync` pushes them"), "{w}");
+    assert_eq!(c.find("d").unwrap().unwrap().title, "d");
+    assert!(c.warning().unwrap().contains("`sesame sync`"));
+    c.sync().unwrap();
+    assert_eq!(titles(&mut c), ["a", "b", "c", "d"]);
+    assert!(c.warning().is_none());
 }
