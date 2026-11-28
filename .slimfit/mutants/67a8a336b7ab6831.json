@@ -1,0 +1,16 @@
+{
+  "tree": "e80060b45d89b0bd79550cdc51b510e756b108df+d1fba762150c532c",
+  "picker": "codex:01a21f9d-0275-7862-be60-543b28865587:default",
+  "author": "claude-code:1d6e303c-291e-580a-8b2e-8086ffb7802a:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/copy.rs:309:76: replace < with <= in Copy<C>::within_life",
+        "why": "A read exactly one Life after a successful or failed sync should try again, and the shown tests do not pin that boundary.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "added_lines": 79
+}
