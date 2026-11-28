@@ -1,0 +1,16 @@
+{
+  "tree": "c69642c1312eb5bb82bb791444edb71aa3e77b9a+d1fba762150c532c",
+  "picker": "codex:01a21f89-c762-7b40-a7d2-c3c1b6c5bd88:default",
+  "author": "claude-code:6192cb18-9878-5a09-884e-50031402581c:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/pending.rs:467:9: replace Log::close -> Result<BTreeMap<String, String>, Error> with Ok(BTreeMap::new())",
+        "why": "Returning an empty map skips close-time cleanup, while the new tests only assert file modes and pending entries after opening.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "added_lines": 20
+}
