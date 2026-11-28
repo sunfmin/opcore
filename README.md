@@ -42,6 +42,11 @@ replayed on the current item, the creates and deletes in batch calls
 `write_warnings` names what waited, what the vault refused and the fields
 a push overwrote.
 
+On demand, every write is staged that way, reaching no 1Password (ADR 0006):
+`pending` lists each staged write (title, kind, when), and `push` sends them
+all in one process, one of the account's requests, each item's writes folded
+into one (a create and its removal send nothing).
+
 The file goes once a push leaves nothing in it. One another token sealed
 is left out of reads, with a `warning` naming it, and refuses writes with
 `Error::OtherToken`.

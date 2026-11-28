@@ -21,7 +21,8 @@ reaches 1Password spends one, and with a Life every read past it reached
     another host is found without asking. A process that already tried a
     Sync (a miss, `sync`, a first run) makes no other. One that fails
     answers from the Copy with a warning naming the failure and the age.
-- `sync` (a tool's `--fresh`) and writes reach 1Password as before.
+- `sync` (a tool's `--fresh`) reaches 1Password as before; writes are
+  staged and pushed together (ADR 0006).
 - **Pending writes** are pushed by the next Sync: on demand, at `sync`, a
   miss or a first run (ADR 0003). While any wait, each read warns, on
   stderr and in `warning`, of their number, their file, and the command

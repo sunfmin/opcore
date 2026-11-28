@@ -1,7 +1,8 @@
 //! opcore: 1Password access for Rust CLIs, through the 1Password SDK's core
 //! WebAssembly run in wasmi (docs/adr/0001), with a sealed local copy of a
 //! vault's items (docs/adr/0002), whose writes the vault cannot take wait
-//! in a sealed factum log until a Sync pushes them (docs/adr/0003).
+//! in a sealed factum log until a Sync pushes them (docs/adr/0003); on
+//! demand every write is staged there until the tool pushes (docs/adr/0006).
 //!
 //! `Client::sign_in` signs in with a service account token; its calls
 //! list, read, create, edit, archive and delete items, spending the least of

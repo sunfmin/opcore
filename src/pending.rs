@@ -14,7 +14,7 @@
 //! looked for in the vault before it is made again, so it is made at most
 //! once. The `pending` projection is the read model: each pending operation,
 //! and each local id a pushed create mapped to its vault id.
-use crate::change::Change;
+use crate::change::{Change, edited};
 use crate::client::Error;
 use crate::item::ItemParams;
 use crate::private;
@@ -77,6 +77,50 @@ impl Op {
     }
 }
 
+/// One item's pending operations, in order, as one operation (ADR 0006).
+pub(crate) enum Folded<'a> {
+    /// A create its removal undoes: nothing reaches the vault.
+    Nothing,
+    /// A create of these params, its later edits made on them.
+    Create(ItemParams),
+    /// These changes, in order, on the item as the vault holds it (one
+    /// `ItemsPut`, none when there are none), then archived if `archive`.
+    Edit {
+        changes: Vec<&'a Change>,
+        archive: bool,
+    },
+    /// A delete, whatever edits were before it.
+    Delete,
+}
+
+/// `ops`, one item's pending operations in order, folded into one. Nothing
+/// follows a removal: a write to an item a read no longer shows is refused.
+pub(crate) fn fold(ops: &[Pending]) -> Folded<'_> {
+    let mut create = None;
+    let mut changes = Vec::new();
+    for p in ops {
+        match &p.op {
+            Op::Create { params, .. } => create = Some(params),
+            Op::Edit { change, .. } => changes.push(change),
+            Op::Archive { .. } if create.is_none() => {
+                return Folded::Edit {
+                    changes,
+                    archive: true,
+                };
+            }
+            Op::Delete { .. } if create.is_none() => return Folded::Delete,
+            Op::Archive { .. } | Op::Delete { .. } => return Folded::Nothing,
+        }
+    }
+    match create {
+        Some(params) => Folded::Create(edited(params, &changes)),
+        None => Folded::Edit {
+            changes,
+            archive: false,
+        },
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
 enum ItemEvent {
@@ -116,6 +160,10 @@ pub(crate) struct Pending {
     pub n: u32,
     pub id: String,
     pub op: Op,
+    /// When it was written: milliseconds since the Unix epoch; 0 in a
+    /// record from before it was kept.
+    #[serde(default)]
+    pub at: i64,
 }
 
 impl Pending {
@@ -196,12 +244,13 @@ impl Command for Write {
         s: &Stream,
         p: &WriteParams,
         _: &By,
-        _: Instant,
+        now: Instant,
     ) -> Result<Decision<ItemEvent>, Rejection> {
         Ok(vec![ItemEvent::Written(Box::new(Pending {
             n: s.written + 1,
             id: p.id.clone(),
             op: p.op.clone(),
+            at: now.0,
         }))]
         .into())
     }
@@ -491,9 +540,15 @@ impl Log {
     /// earlier one landed or was refused: one item's operations reach the
     /// vault in order, and no order holds across items. A stream whose
     /// operation `Waits` stops: its task is tried again on factum's backoff.
+    ///
+    /// With `whole` (staged writes, ADR 0006), `push` is given each stream's
+    /// pending operations all at once, to fold into one (`fold`); what it
+    /// came to is each one's. Not after an attempted create: that create
+    /// goes alone, as it was sent, and the rest in a later round.
     pub(crate) fn push(
         &self,
-        mut push: impl FnMut(&[(&Stream, &Pending)]) -> Vec<Pushed>,
+        whole: bool,
+        mut push: impl FnMut(&[(&Stream, &[Pending])]) -> Vec<Pushed>,
     ) -> Result<(), Error> {
         self.settle()?;
         loop {
@@ -525,7 +580,11 @@ impl Log {
                     ) {
                         self.mark(stream.id, ItemEvent::Attempted { n: p.n })?;
                     }
-                    round.push((task, stream, s));
+                    let taken = match whole && !p.attempted() {
+                        true => s.pending.len(),
+                        false => 1,
+                    };
+                    round.push((task, stream, s, taken));
                 }
                 if round.is_empty() {
                     break;
@@ -533,22 +592,31 @@ impl Log {
                 let answers = push(
                     &round
                         .iter()
-                        .map(|(_, _, s)| (s, &s.pending[0]))
+                        .map(|(_, _, s, taken)| (s, &s.pending[..*taken]))
                         .collect::<Vec<_>>(),
                 );
                 assert_eq!(answers.len(), round.len(), "an answer for each operation");
                 held = Vec::new();
-                for ((task, stream, s), answer) in round.into_iter().zip(answers) {
-                    let n = s.pending[0].n;
-                    let event = match answer {
-                        Pushed::Done(id) => ItemEvent::Pushed { n, id },
-                        Pushed::Refused(why) => ItemEvent::Refused { n, why },
-                        Pushed::Waits(why) => {
-                            self.finish(&task, Some(why))?;
-                            continue;
-                        }
-                    };
-                    self.mark(stream.id, event)?;
+                for ((task, stream, s, taken), answer) in round.into_iter().zip(answers) {
+                    if let Pushed::Waits(why) = answer {
+                        self.finish(&task, Some(why))?;
+                        continue;
+                    }
+                    for (i, p) in s.pending[..taken].iter().enumerate() {
+                        let n = p.n;
+                        let event = match &answer {
+                            // A create's vault id is its first operation's.
+                            Pushed::Done(id) => ItemEvent::Pushed {
+                                n,
+                                id: id.clone().filter(|_| i == 0),
+                            },
+                            Pushed::Refused(why) | Pushed::Waits(why) => ItemEvent::Refused {
+                                n,
+                                why: why.clone(),
+                            },
+                        };
+                        self.mark(stream.id, event)?;
+                    }
                     held.push((task, stream));
                 }
                 if renewed.elapsed() > RENEW {

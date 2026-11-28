@@ -12,12 +12,14 @@
 //! A write that cannot reach the vault waits in the pending writes beside
 //! it (ADR 0003, `pending`), and reads answer the Copy with them applied;
 //! each Sync that reaches the vault pushes them, a round's creates and
-//! deletes each one batch call.
+//! deletes each one batch call. On demand every write is staged there,
+//! calling nothing, and `push` sends them in one process, each item's
+//! writes folded into one (ADR 0006).
 use crate::change::{Change, created};
 use crate::client::{Client, Error};
 use crate::core::{Core, Wasm};
 use crate::item::{Item, ItemParams, Listed};
-use crate::pending::{Log, Op, Pending, Pushed, Reading, Stream};
+use crate::pending::{Folded, Log, Op, Pending, Pushed, Reading, Stream, fold};
 use crate::private;
 use crate::sealed::{self, Sealer};
 use serde::{Deserialize, Serialize};
@@ -64,12 +66,14 @@ enum Session<C: Core> {
 
 /// An item with a write that is not in the vault yet (ADR 0003): its id as
 /// reads give it (a local id for a create not yet pushed), its title, and
-/// the write: `create`, `edit`, `archive` or `delete`.
+/// the write: `create`, `edit`, `archive` or `delete`, and when it was
+/// written (the Unix epoch for one recorded before this was kept).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingWrite {
     pub id: String,
     pub title: String,
     pub write: &'static str,
+    pub at: SystemTime,
 }
 
 /// When the Copy's reads sync (ADR 0005), the tool's choice. A `Duration`
@@ -337,12 +341,16 @@ impl<C: Core> Copy<C> {
     /// pushed, each replayed on the item as this Sync found it.
     pub fn sync(&mut self) -> Result<(), Error> {
         self.tried = true;
+        let merged = self.staged()?.1;
         let (tag, held) = (&self.tag, &self.held.items);
         let (listed, others, got) = with_vault(&mut self.session, &mut self.held.vault_id, |c| {
             let (listed, others) = c.list_split(tag)?;
             let changed: Vec<&str> = listed
                 .iter()
-                .filter(|l| held.get(&l.id).is_none_or(|i| i.updated_at != l.updated_at))
+                .filter(|l| {
+                    merged.contains(&l.id)
+                        || held.get(&l.id).is_none_or(|i| i.updated_at != l.updated_at)
+                })
                 .map(|l| l.id.as_str())
                 .collect();
             let got = c.get_all(&changed)?;
@@ -358,28 +366,77 @@ impl<C: Core> Copy<C> {
         self.held.items = items;
         self.others = Some(others);
         self.view = None;
-        let pushed = self.push();
+        let pushed = self.push_writes();
         self.save()?;
         pushed
     }
 
+    /// Sends what is staged (ADR 0006): each item's writes folded into one,
+    /// all in one Sync, so one sign-in, one of the account's requests: one
+    /// `ItemsList`, one `ItemsGetAll` of what changed and of the items to
+    /// edit, the creates in one `ItemsCreateAll`, one `ItemsPut` per item
+    /// edited, the deletes in one `ItemsDeleteAll` per `BATCH_MOST`. When
+    /// what is staged folds to nothing that reaches 1Password (a create and
+    /// its removal), or nothing is staged, it is settled here with no call.
+    /// With a Life, a Sync.
+    pub fn push(&mut self) -> Result<(), Error> {
+        if !self.staging() || self.staged()?.0 {
+            return self.sync();
+        }
+        self.push_writes()
+    }
+
+    /// On demand, what is staged: whether any of it reaches 1Password
+    /// folded (all but a create its removal undoes; an attempted create
+    /// goes alone), and the vault ids of the items it edits, which a Sync
+    /// gets with what changed, so each edit is merged on the item as
+    /// 1Password holds it then.
+    fn staged(&mut self) -> Result<(bool, BTreeSet<String>), Error> {
+        let staging = self.staging();
+        let reading = match self.log(false) {
+            Ok(Some(log)) if staging => log.read()?,
+            Ok(_) | Err(Error::OtherToken(_)) => return Ok((false, BTreeSet::new())),
+            Err(e) => return Err(e),
+        };
+        let mut ids = reading.ids;
+        ids.extend(self.held.ids.clone());
+        let stream = |p: &Pending| Log::stream_of(&p.id, &ids);
+        let (mut reaches, mut edited) = (false, BTreeSet::new());
+        for ops in reading.ops.chunk_by(|a, b| stream(a) == stream(b)) {
+            match (ops[0].attempted(), fold(ops)) {
+                (false, Folded::Nothing) => {}
+                (false, Folded::Edit { changes, .. }) if !changes.is_empty() => {
+                    reaches = true;
+                    edited.insert(Log::vault_id_of(&ops[0].id, &ids).to_string());
+                }
+                _ => reaches = true,
+            }
+        }
+        Ok((reaches, edited))
+    }
+
     /// `Client::create_all`; each item made is the Copy's. When the vault
-    /// cannot be reached, each waits as a pending create and is answered at
-    /// once with a local id.
+    /// cannot be reached, or on demand (staged, no call: ADR 0006), each
+    /// waits as a pending create and is answered at once with a local id.
     pub fn create_all(&mut self, templates: &[ItemParams]) -> Result<Vec<Item>, Error> {
         self.writable()?;
-        let why = match self.call(|c| c.create_all(templates)) {
-            Ok(made) => {
-                self.keep(&made)?;
-                return Ok(made);
-            }
-            Err(e) if !e.is_transient() => return Err(e),
-            Err(e) => e,
+        let why = match self.staging() {
+            true => None,
+            false => match self.call(|c| c.create_all(templates)) {
+                Ok(made) => {
+                    self.keep(&made)?;
+                    return Ok(made);
+                }
+                Err(e) if !e.is_transient() => return Err(e),
+                Err(e) => Some(e),
+            },
         };
         // Signed in, the call may have reached 1Password before it failed;
         // a rate limit made nothing.
-        let attempted =
-            matches!(self.session, Session::In(_)) && !matches!(why, Error::RateLimited(_));
+        let attempted = matches!(self.session, Session::In(_))
+            && why
+                .as_ref()
+                .is_some_and(|e| !matches!(e, Error::RateLimited(_)));
         let mut made = Vec::new();
         for t in templates {
             let id = Log::new_local();
@@ -387,19 +444,19 @@ impl<C: Core> Copy<C> {
                 params: t.clone(),
                 attempted,
             };
-            self.queue(&id, op, &t.title, Some(&why))?;
+            self.queue(&id, op, &t.title, why.as_ref())?;
             made.push(created(&id, t));
         }
         Ok(made)
     }
 
     /// `Client::edit`; the item the edit answered is the Copy's. When the
-    /// vault cannot be reached, or the item has writes pending, the edit
+    /// vault cannot be reached, on demand, or the item has writes pending, the edit
     /// waits as what it changes of the item as read now, and is answered
     /// at once with that item as a read shows it.
     pub fn edit(&mut self, id: &str, template: &ItemParams) -> Result<Item, Error> {
         self.writable()?;
-        let why = if self.waiting(id)? {
+        let why = if self.staging() || self.waiting(id)? {
             None
         } else {
             match self.call(|c| c.edit(id, template)) {
@@ -440,7 +497,7 @@ impl<C: Core> Copy<C> {
         let mut later = Vec::new();
         let mut now = Vec::new();
         for id in ids {
-            if self.waiting(id)? {
+            if self.staging() || self.waiting(id)? {
                 later.push(*id);
             } else {
                 now.push(*id);
@@ -511,13 +568,25 @@ impl<C: Core> Copy<C> {
         let log = self.log(true)?.expect("created");
         log.write(Log::stream_of(id, &ids), id, op)?;
         self.view = None;
-        let why = why.map_or_else(|| "a write before it waits".into(), Error::to_string);
-        let w = format!(
-            "1Password could not take the {name} of `{title}` now ({why}); it waits in `{}` for the next Sync",
-            self.log_path.display()
-        );
+        let file = self.log_path.display();
+        let w = match (&self.syncs, why) {
+            (Syncs::OnDemand { push }, None) => {
+                format!("the {name} of `{title}` is staged in `{file}`; `{push}` pushes it")
+            }
+            (_, why) => {
+                let why = why.map_or_else(|| "a write before it waits".into(), Error::to_string);
+                format!(
+                    "1Password could not take the {name} of `{title}` now ({why}); it waits in `{file}` for the next Sync"
+                )
+            }
+        };
         warn(&mut self.write_warnings, w);
         Ok(())
+    }
+
+    /// Writes are staged, not sent (ADR 0006): on demand.
+    fn staging(&self) -> bool {
+        matches!(self.syncs, Syncs::OnDemand { .. })
     }
 
     /// The pending writes, opened if their file is there, or if `create`.
@@ -550,7 +619,8 @@ impl<C: Core> Copy<C> {
     /// Pushes the pending writes due, if there are any: a Sync's last step.
     /// Their file goes when none is left. Another token's are not pushed:
     /// reads warn of them.
-    fn push(&mut self) -> Result<(), Error> {
+    fn push_writes(&mut self) -> Result<(), Error> {
+        let whole = self.staging();
         match self.log(false) {
             Err(Error::OtherToken(_)) => return Ok(()),
             opened => opened?,
@@ -561,7 +631,7 @@ impl<C: Core> Copy<C> {
         };
         let pushed = log.read().and_then(|r| {
             let mut taken: BTreeSet<String> = r.ids.into_keys().collect();
-            log.push(|round| self.replay(round, &mut taken))
+            log.push(whole, |round| self.replay(round, &mut taken))
         });
         self.view = None;
         if let Err(e) = pushed {
@@ -676,6 +746,7 @@ fn view(held: &BTreeMap<String, Item>, reading: Reading) -> View {
             title: items.get(&id).map_or(before, |i| i.title.clone()),
             id,
             write: p.op.name(),
+            at: UNIX_EPOCH + Duration::from_millis(u64::try_from(p.at).unwrap_or(0)),
         });
     }
     View {
@@ -696,41 +767,49 @@ impl<C: Core> Copy<C> {
     /// reached, the rest of the round waits, calling nothing.
     fn replay(
         &mut self,
-        round: &[(&Stream, &Pending)],
+        round: &[(&Stream, &[Pending])],
         taken: &mut BTreeSet<String>,
     ) -> Vec<Pushed> {
         let mut answers: Vec<Option<Pushed>> = round.iter().map(|_| None).collect();
         let mut creates = Vec::new();
         let mut deletes = Vec::new();
         let mut each = Vec::new();
-        for (k, (s, p)) in round.iter().enumerate() {
+        for (k, (s, ops)) in round.iter().enumerate() {
+            let p = &ops[0];
+            let folded = fold(ops);
             let Some(id) = &s.vault_id else {
-                match &p.op {
-                    Op::Create { params, .. } => match self.made_before(p, params, taken) {
-                        Some(id) => answers[k] = Some(Pushed::Done(Some(id))),
-                        None => creates.push((k, params)),
+                answers[k] = match folded {
+                    Folded::Nothing => Some(Pushed::Done(None)),
+                    Folded::Create(params) => match self.made_before(p, &params, s, taken) {
+                        Some(id) => Some(Pushed::Done(Some(id))),
+                        None => {
+                            creates.push((k, params));
+                            None
+                        }
                     },
-                    _ => answers[k] = Some(self.refused(p, &p.id, "its create was refused".into())),
-                }
+                    _ => Some(self.refused(p, &p.id, "its create was refused".into())),
+                };
                 continue;
             };
             let Some(current) = self.held.items.get(id).cloned() else {
-                answers[k] = Some(match &p.op {
+                answers[k] = Some(match folded {
                     // Gone already: what a removal asks.
-                    Op::Archive { .. } | Op::Delete { .. } => Pushed::Done(None),
-                    _ => self.refused(p, id, Error::NoItem(id.clone()).to_string()),
+                    Folded::Edit { archive: false, .. } => {
+                        self.refused(p, id, Error::NoItem(id.clone()).to_string())
+                    }
+                    _ => Pushed::Done(None),
                 });
                 continue;
             };
-            match &p.op {
-                Op::Delete { .. } => deletes.push((k, current)),
-                Op::Edit { .. } | Op::Archive { .. } => each.push((k, current)),
-                Op::Create { .. } => answers[k] = Some(Pushed::Done(None)),
+            match folded {
+                Folded::Delete => deletes.push((k, current)),
+                Folded::Edit { changes, archive } => each.push((k, current, changes, archive)),
+                Folded::Create(_) | Folded::Nothing => answers[k] = Some(Pushed::Done(None)),
             }
         }
         let mut unreached: Option<String> = None;
         if !creates.is_empty() {
-            let params: Vec<ItemParams> = creates.iter().map(|(_, p)| (*p).clone()).collect();
+            let params: Vec<ItemParams> = creates.iter().map(|(_, p)| p.clone()).collect();
             let made = match self.call(|c| c.create_each(&params)) {
                 Ok(made) => made,
                 Err(e) => params.iter().map(|_| Err(e.clone())).collect(),
@@ -743,18 +822,18 @@ impl<C: Core> Copy<C> {
                         keep(&mut self.held.items, &self.tag, item);
                         Pushed::Done(Some(id))
                     }
-                    Err(e) => self.verdict(round[k].1, &params.title, e),
+                    Err(e) => self.verdict(&round[k].1[0], &params.title, e),
                 };
                 answers[k] = Some(waits(answer, &mut unreached));
             }
         }
         // The Core v0.4.1 has no batch of edits or archives (ADR 0001): one
-        // `ItemsPut` or `ItemsArchive` each.
-        for (k, current) in each {
-            let p = round[k].1;
+        // `ItemsPut` or `ItemsArchive` each changed item.
+        for (k, current, changes, archive) in each {
+            let p = &round[k].1[0];
             let answer = match &unreached {
                 Some(why) => Pushed::Waits(why.clone()),
-                None => self.put_or_archive(p, current),
+                None => self.put_or_archive(p, current, &changes, archive),
             };
             answers[k] = Some(waits(answer, &mut unreached));
         }
@@ -774,7 +853,7 @@ impl<C: Core> Copy<C> {
                         self.held.items.remove(&item.id);
                         Pushed::Done(None)
                     }
-                    Err(e) => self.verdict(round[*k].1, &item.title, e),
+                    Err(e) => self.verdict(&round[*k].1[0], &item.title, e),
                 });
             }
         }
@@ -786,47 +865,71 @@ impl<C: Core> Copy<C> {
 
     /// An attempted create's item, if the Sync found one (title and tag, an
     /// item no other create took, ids in `taken`): taken, never made twice.
-    /// The Sync's one `ItemsList` answers for every create of the round.
+    /// The Sync's one `ItemsList` answers for every create of the round. Its
+    /// title is the create's, or, as a fold of stream `s` sent it with its
+    /// edits (ADR 0006), theirs.
     fn made_before(
         &self,
         p: &Pending,
         params: &ItemParams,
+        s: &Stream,
         taken: &mut BTreeSet<String>,
     ) -> Option<String> {
         if !p.attempted() {
             return None;
         }
+        let folded = match fold(&s.pending) {
+            Folded::Create(f) => f.title,
+            _ => params.title.clone(),
+        };
         let tag = &self.tag;
         let found = self.held.items.values().find(|i| {
-            i.title == params.title && i.tags.iter().any(|t| t == tag) && !taken.contains(&i.id)
+            (i.title == params.title || i.title == folded)
+                && i.tags.iter().any(|t| t == tag)
+                && !taken.contains(&i.id)
         })?;
         taken.insert(found.id.clone());
         Some(found.id.clone())
     }
 
-    /// A pending edit (one `ItemsPut` of `current` changed) or archive (one
-    /// `ItemsArchive`) of the item `current`.
-    fn put_or_archive(&mut self, p: &Pending, current: Item) -> Pushed {
+    /// Pending edits (`changes` made in order on `current`, one `ItemsPut`)
+    /// of the item `current`, then, if `archive`, its archive (one
+    /// `ItemsArchive`).
+    fn put_or_archive(
+        &mut self,
+        p: &Pending,
+        current: Item,
+        changes: &[&Change],
+        archive: bool,
+    ) -> Pushed {
         let (id, title) = (current.id.clone(), current.title.clone());
-        let answer = match &p.op {
-            Op::Edit { change, .. } => {
-                let mut item = current;
-                let overwrote = change.apply(&mut item);
-                self.call(|c| c.put(&item)).map(|put| {
-                    if !overwrote.is_empty() {
-                        let w = format!(
-                            "the pending edit of `{title}` overwrote {} changed in 1Password since it was made",
-                            overwrote.join(", ")
-                        );
-                        warn(&mut self.write_warnings, w);
+        let mut answer = Ok(());
+        if !changes.is_empty() {
+            let mut item = current;
+            let mut overwrote: Vec<String> = Vec::new();
+            for change in changes {
+                for name in change.apply(&mut item) {
+                    if !overwrote.contains(&name) {
+                        overwrote.push(name);
                     }
-                    keep(&mut self.held.items, &self.tag, put);
-                })
+                }
             }
-            _ => self.call(|c| c.archive_all(&[&id])).map(|()| {
+            answer = self.call(|c| c.put(&item)).map(|put| {
+                if !overwrote.is_empty() {
+                    let w = format!(
+                        "the pending edit of `{title}` overwrote {} changed in 1Password since it was made",
+                        overwrote.join(", ")
+                    );
+                    warn(&mut self.write_warnings, w);
+                }
+                keep(&mut self.held.items, &self.tag, put);
+            });
+        }
+        if archive && answer.is_ok() {
+            answer = self.call(|c| c.archive_all(&[&id])).map(|()| {
                 self.held.items.remove(&id);
-            }),
-        };
+            });
+        }
         match answer {
             Ok(()) => Pushed::Done(None),
             Err(e) => self.verdict(p, &title, e),

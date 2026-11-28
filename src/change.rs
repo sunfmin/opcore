@@ -215,6 +215,23 @@ pub(crate) fn created(id: &str, params: &ItemParams) -> Item {
     }
 }
 
+/// The params of a create, `changes` made on them in order: one create of
+/// the final item, for a create and its edits not pushed yet (ADR 0006).
+pub(crate) fn edited(params: &ItemParams, changes: &[&Change]) -> ItemParams {
+    let mut item = created("", params);
+    for c in changes {
+        c.apply(&mut item);
+    }
+    ItemParams {
+        category: item.category,
+        title: item.title,
+        fields: item.fields,
+        sections: item.sections,
+        notes: item.notes,
+        tags: item.tags,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
