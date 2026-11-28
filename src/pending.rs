@@ -365,11 +365,7 @@ impl Log {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(|e| fail(path, e))?;
         }
-        // Owner-only before factum-sealed opens them: it makes them 0600 on
-        // Unix, but on Windows keeps the access they inherit.
-        for file in [path.to_path_buf(), lock_of(path)] {
-            private::open(&file).map_err(|e| fail(&file, e))?;
-        }
+        // factum-sealed makes the file and its lock owner-only at every open.
         let store = SealedStore::open(path, key).map_err(|e| match e.to_string() {
             m if m.contains(WRONG_KEY) => Error::OtherToken(path.display().to_string()),
             m => fail(path, m),
