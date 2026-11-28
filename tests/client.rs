@@ -31,6 +31,19 @@ fn a_sign_in_to_a_known_vault_id_lists_no_vaults() {
     assert_eq!(stand.calls(), ["init_client", "VaultsList"]);
 }
 
+#[test]
+fn dropping_a_client_releases_its_core_session() {
+    let (client, stand) = signed_in();
+    assert!(stand.0.borrow().released.is_empty());
+    drop(client);
+    assert_eq!(stand.0.borrow().released, ["7"]);
+    assert_eq!(
+        stand.calls(),
+        Vec::<String>::new(),
+        "a release spends no call"
+    );
+}
+
 /// Items a, b and c, made in one call.
 fn three(c: &mut Client<Stand>) -> Vec<opcore::Item> {
     let t = [
