@@ -41,6 +41,44 @@
       "suite": "rust"
     }
   ],
+  "kept_spans": [
+    {
+      "end": 260,
+      "file": "src/core.rs",
+      "function": "http_request (closure)",
+      "hash": "f05f81922d79b535",
+      "reason": "opcore#34: the Core's HTTP request that does not parse: the embedded Core always hands valid JSON, so no test through the Core can make it; only a Core other than the pinned one would",
+      "start": 255,
+      "suite": "rust"
+    },
+    {
+      "end": 262,
+      "file": "src/core.rs",
+      "function": "http_request (closure)",
+      "hash": "9f4dbdb3dc46d8e6",
+      "reason": "opcore#34: a request with no body: the only request a fast test can reach (the sign-in's auth/start, refused) carries one; the bodiless ones come after answers only the real 1Password gives",
+      "start": 262,
+      "suite": "rust"
+    },
+    {
+      "end": 267,
+      "file": "src/core.rs",
+      "function": "http_request (closure)",
+      "hash": "e48ed61a6bb5816e",
+      "reason": "opcore#34: a request with no method: the pinned Core names a method on every request it makes, so no test through the Core reaches the GET default",
+      "start": 267,
+      "suite": "rust"
+    },
+    {
+      "end": 280,
+      "file": "src/core.rs",
+      "function": "http_request (closure)",
+      "hash": "e31f7379c7a173c8",
+      "reason": "opcore#34: an answer's status, headers and body: they come only from Http::send reaching a real *.1password.com over TLS (the host refuses every other URL, ADR 0001), so only a networked test can reach them",
+      "start": 275,
+      "suite": "rust"
+    }
+  ],
   "loosened": [
     {
       "from": 0.0,
