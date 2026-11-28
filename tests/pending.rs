@@ -943,3 +943,46 @@ fn a_pending_file_left_readable_by_others_is_the_owners_alone_once_opened() {
         assert_eq!(mode, 0o600, "{f}");
     }
 }
+
+#[test]
+fn a_pending_edit_of_an_item_another_host_removed_is_dropped_with_a_warning_naming_it() {
+    let (stand, d) = (Stand::default(), dir("edit-gone"));
+    let (path, ids) = edit_waits(&stand, &d);
+    stand.0.borrow_mut().items.retain(|i| i["id"] != ids[0]);
+    let mut next = open(&stand, &path, STALE);
+    assert_eq!(titles(&mut next), ["b", "c"]);
+    assert_eq!(stand.budget(), SIGN_IN_AND_LIST, "gone already: no Put");
+    assert!(next.pending().unwrap().is_empty());
+    let [w] = next.write_warnings() else {
+        panic!("{:?}", next.write_warnings())
+    };
+    assert!(w.contains("refused the pending edit of"), "{w}");
+    assert!(w.contains("no item"), "{w}");
+    assert!(!w.contains("VALUE-"), "{w}");
+}
+
+#[test]
+fn a_pending_delete_waits_unsent_once_an_edit_of_its_round_could_not_reach_the_vault() {
+    let (stand, d) = (Stand::default(), dir("delete-waits"));
+    let (path, ids) = edit_waits(&stand, &d);
+    rate(&stand);
+    open(&stand, &path, HOUR).delete_all(&[&ids[1]]).unwrap();
+    stand.calls();
+    let e = json!({"name": "RateLimitExceeded", "message": "100 of 100 writes this hour"});
+    stand.0.borrow_mut().hook = Some(Box::new(move |m| (m == "ItemsPut").then(|| e.to_string())));
+    let mut next = open(&stand, &path, STALE);
+    next.items().unwrap();
+    let calls = stand.calls();
+    assert!(!calls.iter().any(|c| c == "ItemsDeleteAll"), "{calls:?}");
+    assert_eq!(
+        calls.iter().filter(|c| *c == "ItemsPut").count(),
+        1,
+        "{calls:?}"
+    );
+    assert_eq!(count(&stand, "b"), 1, "b is still in the vault");
+    assert_eq!(
+        pending(&mut next),
+        [("a".into(), "edit"), ("b".into(), "delete")]
+    );
+    assert!(next.write_warnings().is_empty());
+}
