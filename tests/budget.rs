@@ -155,10 +155,10 @@ fn rows() -> Vec<Row> {
     let (stand, path) = (Stand::default(), dir("staged"));
     let ids = holding(&stand, &path, 3);
     rows.push(row(
-        "Stage 10 creates, 3 edits of one item and 2 deletes on demand",
+        "Stage 2 creates, 3 edits of one item and 2 deletes on demand",
         &stand,
         || {
-            for t in templates(10) {
+            for t in templates(2) {
                 on_demand(&stand, &path).create_all(&[t]).unwrap();
             }
             for n in 0..3 {
@@ -207,11 +207,12 @@ fn rows() -> Vec<Row> {
     }
 
     let (stand, path) = (Stand::default(), dir("push"));
-    let ids = holding(&stand, &path, 62);
+    // 51 deletes: one more than `BATCH_MOST`, so two `ItemsDeleteAll`.
+    let ids = holding(&stand, &path, 53);
     {
         let mut c = open(&stand, &path, HOUR);
         rate(&stand);
-        c.create_all(&templates(10)).unwrap();
+        c.create_all(&templates(2)).unwrap();
         for id in &ids[..2] {
             rate(&stand);
             c.edit(id, &template("edited")).unwrap();
@@ -219,10 +220,10 @@ fn rows() -> Vec<Row> {
         let deleted: Vec<&str> = ids[2..].iter().map(String::as_str).collect();
         rate(&stand);
         c.delete_all(&deleted).unwrap();
-        assert_eq!(c.pending().unwrap().len(), 72);
+        assert_eq!(c.pending().unwrap().len(), 55);
     }
     rows.push(row(
-        "Push of 10 pending creates, 2 edits and 60 deletes",
+        "Push of 2 pending creates, 2 edits and 51 deletes",
         &stand,
         || {
             let mut c = open(&stand, &path, STALE);
@@ -243,7 +244,7 @@ fn rows() -> Vec<Row> {
             "ItemsDeleteAll"
         ]
     );
-    // One call per write spent 10 + 2 + 60 writes.
+    // One call per write spent 2 + 2 + 51 writes.
     assert_eq!(push.spent, Budget::new(8, 5));
 
     let (stand, path) = (Stand::default(), dir("attempted"));
