@@ -2,20 +2,28 @@
   "suites": {
     "rust": {
       "prod_lines": 2606,
-      "test_lines": 2794,
-      "tests": 78,
+      "test_lines": 2856,
+      "tests": 80,
       "failures": 0,
       "test_seconds": 0.002,
-      "covered_lines": 1537,
+      "covered_lines": 1542,
       "uncovered_lines": 0
     }
   },
-  "loosened": [],
+  "loosened": [
+    {
+      "suite": "rust",
+      "metric": "survived_mutants",
+      "from": 0.0,
+      "to": 2.0,
+      "reason": "opcore#20: the two survivors of Log::push's lease renewal (> RENEW as == or <) change nothing a fast test sees: renewal is due only after 100 s of push rounds, and a heartbeat is a local factum write no Core call nor Copy answer shows"
+    }
+  ],
   "kept": [],
   "measured": {
     "rust": {
-      "uncovered_lines": 215,
-      "test_seconds": 3.104
+      "uncovered_lines": 210,
+      "test_seconds": 3.986
     }
   }
 }
