@@ -602,30 +602,23 @@ impl Log {
                 assert_eq!(answers.len(), round.len(), "an answer for each operation");
                 held = Vec::new();
                 for ((task, stream, s, taken), answer) in round.into_iter().zip(answers) {
-                    let ops = &s.pending[..taken];
-                    let events: Vec<ItemEvent> = match answer {
-                        // A create's vault id is its first operation's.
-                        Pushed::Done(id) => ops
-                            .iter()
-                            .enumerate()
-                            .map(|(i, p)| ItemEvent::Pushed {
-                                n: p.n,
+                    if let Pushed::Waits(why) = answer {
+                        self.finish(&task, Some(why))?;
+                        continue;
+                    }
+                    for (i, p) in s.pending[..taken].iter().enumerate() {
+                        let n = p.n;
+                        let event = match &answer {
+                            // A create's vault id is its first operation's.
+                            Pushed::Done(id) => ItemEvent::Pushed {
+                                n,
                                 id: id.clone().filter(|_| i == 0),
-                            })
-                            .collect(),
-                        Pushed::Refused(why) => ops
-                            .iter()
-                            .map(|p| ItemEvent::Refused {
-                                n: p.n,
+                            },
+                            Pushed::Refused(why) | Pushed::Waits(why) => ItemEvent::Refused {
+                                n,
                                 why: why.clone(),
-                            })
-                            .collect(),
-                        Pushed::Waits(why) => {
-                            self.finish(&task, Some(why))?;
-                            continue;
-                        }
-                    };
-                    for event in events {
+                            },
+                        };
                         self.mark(stream.id, event)?;
                     }
                     held.push((task, stream));

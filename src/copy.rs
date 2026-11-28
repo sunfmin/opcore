@@ -341,7 +341,7 @@ impl<C: Core> Copy<C> {
     /// pushed, each replayed on the item as this Sync found it.
     pub fn sync(&mut self) -> Result<(), Error> {
         self.tried = true;
-        let merged = self.merged()?;
+        let merged = self.staged()?.1;
         let (tag, held) = (&self.tag, &self.held.items);
         let (listed, others, got) = with_vault(&mut self.session, &mut self.held.vault_id, |c| {
             let (listed, others) = c.list_split(tag)?;
@@ -380,46 +380,39 @@ impl<C: Core> Copy<C> {
     /// its removal), or nothing is staged, it is settled here with no call.
     /// With a Life, a Sync.
     pub fn push(&mut self) -> Result<(), Error> {
-        if !self.staging() || self.streams()?.iter().any(|ops| reaches(ops)) {
+        if !self.staging() || self.staged()?.0 {
             return self.sync();
         }
         self.push_writes()
     }
 
-    /// The pending operations, each item's in order, one slice an item.
-    fn streams(&mut self) -> Result<Vec<Vec<Pending>>, Error> {
+    /// On demand, what is staged: whether any of it reaches 1Password
+    /// folded (all but a create its removal undoes; an attempted create
+    /// goes alone), and the vault ids of the items it edits, which a Sync
+    /// gets with what changed, so each edit is merged on the item as
+    /// 1Password holds it then.
+    fn staged(&mut self) -> Result<(bool, BTreeSet<String>), Error> {
+        let staging = self.staging();
         let reading = match self.log(false) {
-            Ok(Some(log)) => log.read()?,
-            Ok(None) | Err(Error::OtherToken(_)) => return Ok(Vec::new()),
+            Ok(Some(log)) if staging => log.read()?,
+            Ok(_) | Err(Error::OtherToken(_)) => return Ok((false, BTreeSet::new())),
             Err(e) => return Err(e),
         };
         let mut ids = reading.ids;
         ids.extend(self.held.ids.clone());
         let stream = |p: &Pending| Log::stream_of(&p.id, &ids);
-        Ok(reading
-            .ops
-            .chunk_by(|a, b| stream(a) == stream(b))
-            .map(<[Pending]>::to_vec)
-            .collect())
-    }
-
-    /// On demand, the vault ids of the items a push edits: a Sync gets
-    /// them with what changed, so each edit is merged on the item as
-    /// 1Password holds it then.
-    fn merged(&mut self) -> Result<BTreeSet<String>, Error> {
-        if !self.staging() {
-            return Ok(BTreeSet::new());
+        let (mut reaches, mut edited) = (false, BTreeSet::new());
+        for ops in reading.ops.chunk_by(|a, b| stream(a) == stream(b)) {
+            match (ops[0].attempted(), fold(ops)) {
+                (false, Folded::Nothing) => {}
+                (false, Folded::Edit { changes, .. }) if !changes.is_empty() => {
+                    reaches = true;
+                    edited.insert(Log::vault_id_of(&ops[0].id, &ids).to_string());
+                }
+                _ => reaches = true,
+            }
         }
-        let ids = self.view()?.ids.clone();
-        Ok(self
-            .streams()?
-            .iter()
-            .filter(|ops| {
-                !ops[0].attempted()
-                    && matches!(fold(ops), Folded::Edit { ref changes, .. } if !changes.is_empty())
-            })
-            .map(|ops| Log::vault_id_of(&ops[0].id, &ids).to_string())
-            .collect())
+        Ok((reaches, edited))
     }
 
     /// `Client::create_all`; each item made is the Copy's. When the vault
@@ -969,12 +962,6 @@ fn waits(answer: Pushed, unreached: &mut Option<String>) -> Pushed {
         unreached.get_or_insert_with(|| why.clone());
     }
     answer
-}
-
-/// Whether one item's pending operations, folded, reach the vault: all but
-/// a create its removal undoes. An attempted create is sent alone.
-fn reaches(ops: &[Pending]) -> bool {
-    ops[0].attempted() || !matches!(fold(ops), Folded::Nothing)
 }
 
 /// Seconds since the Unix epoch; 0 before it.

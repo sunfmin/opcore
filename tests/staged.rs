@@ -179,19 +179,9 @@ fn on_demand_writes_are_staged_with_no_call_and_pushed_folded_in_one_request() {
     );
     stand.calls();
 
+    // Its calls are `docs/budget.md`'s row, which tests/budget.rs checks.
     c.push().unwrap();
     assert_eq!(stand.budget(), Budget::new(5, 3, 1), "one account request");
-    assert_eq!(
-        stand.calls(),
-        [
-            "init_client",
-            "ItemsList",
-            "ItemsGetAll",
-            "ItemsCreateAll",
-            "ItemsPut",
-            "ItemsDeleteAll"
-        ]
-    );
     assert!(c.pending().unwrap().is_empty());
     assert!(c.write_warnings().iter().all(|w| !w.contains("refused")));
     let mut want: Vec<String> = (0..10).map(|n| format!("n{n}")).collect();
