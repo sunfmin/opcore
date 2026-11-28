@@ -28,3 +28,14 @@ pollster = "0.4"
 [target.'cfg(windows)'.dependencies]
 # The Copy's owner-only access list, as optokens' token file (no C: raw-dylib).
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }
+
+# The Core runs in wasmi: unoptimized, one sign-in's first steps take 1.8 s
+# in a test, optimized 14 ms (opcore#34).
+[profile.dev.package.wasmi]
+opt-level = 3
+[profile.dev.package.wasmi_core]
+opt-level = 3
+[profile.dev.package.wasmi_ir]
+opt-level = 3
+[profile.dev.package.wasmi_collections]
+opt-level = 3

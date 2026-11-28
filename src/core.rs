@@ -318,4 +318,49 @@ mod tests {
         let e = core.init_client(&client_config("not-a-token")).unwrap_err();
         assert!(matches!(e, Failure::Error(m) if m.contains("message")));
     }
+
+    /// A well-formed service account token signing in at `address`.
+    fn token_at(address: &str) -> String {
+        let t = serde_json::json!({
+            "signInAddress": address,
+            "userAuth": {"method": "SRPg-4096", "alg": "PBES2g-HS256", "iterations": 1, "salt": "AAAAAAAAAAAAAAAAAAAAAA"},
+            "email": "x@1passwordserviceaccounts.com",
+            "srpX": "00000000000000000000000000000000000000000000000000000000000000ab",
+            "muk": {"alg": "A256GCM", "ext": true, "k": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                    "key_ops": ["decrypt", "encrypt"], "kty": "oct", "kid": "mp"},
+            "secretKey": "A3-AAAAAA-AAAAAA-AAAAA-AAAAA-AAAAA-AAAAA",
+            "throttleSecret": {"seed": "00000000000000000000000000000000000000000000000000000000000000ab",
+                               "uuid": "AAAAAAAAAAAAAAAAAAAAAAAAAA"},
+            "deviceUuid": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        });
+        const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let bits: Vec<bool> = t
+            .to_string()
+            .bytes()
+            .flat_map(|b| (0..8).rev().map(move |i| b >> i & 1 == 1))
+            .collect();
+        let six = bits.chunks(6).map(|c| {
+            let v = c.iter().fold(0, |v, &b| v << 1 | usize::from(b));
+            B64[v << (6 - c.len())] as char
+        });
+        format!("ops_{}", six.collect::<String>())
+    }
+
+    #[test]
+    fn a_sign_in_outside_1password_com_is_refused_by_the_host() {
+        // The Core's first request goes to the token's address: the host
+        // reads it, refuses it, and the call traps with no network.
+        let mut core = Wasm::new().expect("the Core loads");
+        let e = core
+            .init_client(&client_config(&token_at("opcore.invalid")))
+            .unwrap_err();
+        assert_eq!(
+            e,
+            Failure::Trap(
+                "refused https://opcore.invalid/api/v3/auth/start?: \
+                 only hosts under 1password.com are reached"
+                    .into()
+            )
+        );
+    }
 }
