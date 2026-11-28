@@ -20,6 +20,16 @@
     }
   ],
   "kept": [],
+  "kept_files": [
+    {
+      "suite": "rust",
+      "file": "src/copy.rs",
+      "prod_lines": 787,
+      "commits_90d": 18,
+      "commits_total": 18,
+      "reason": "Deep already: 14 public methods (open/with_core, items, find, pending, others, warning, write_warnings, sync, push, create_all, edit, archive_all, delete_all) hide the sealed file, the sign-in and vault-id session, Life vs on-demand syncing, the pending-write view, staging and the round-by-round replay with its batch calls. No pass-through functions; the one free fn with_vault exists for a borrow split. tests/copy.rs and tests/staged.rs reach only the public API, against the stand-in Core. Its churn is features landing (opcore#5..#33), each in this one module, which is where they belong. The one seam (replay, ~200 lines) shares the Copy's state (held items, tag, session, write_warnings); moving it to its own file would split one concept over two files without narrowing an interface."
+    }
+  ],
   "measured": {
     "rust": {
       "uncovered_lines": 216,
