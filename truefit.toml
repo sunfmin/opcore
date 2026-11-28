@@ -57,3 +57,39 @@ name = "copy-sealed"
 says = "**Sealed at rest**: one file, XChaCha20-Poly1305 with a random nonce, its key HKDF-SHA256 of the service account token with the vault's name and the tool's name as context; written beside and renamed over; owner-only."
 source = "docs/adr/0002-a-sealed-copy-with-a-life.md:16"
 check = ["test"]
+
+# Kept by tests/pending.rs (a_damaged_pending_store_is_an_error_and_is_left_as_it_is).
+[[promise]]
+name = "pending-never-rebuilt"
+says = "The Copy stays droppable; this file never is: one that will not open is an error naming it, never rebuilt over."
+source = "docs/adr/0003-writes-wait-in-a-factum-log.md:10"
+check = ["test"]
+
+# Kept by tests/pending.rs (a_write_the_vault_cannot_take_is_answered_at_once...,
+# a_not_found_or_permission_refusal_is_not_queued, a_removal_the_vault_refuses_is_not_queued,
+# a_write_by_the_vault_id_of_a_pushed_create_waits_on_that_item) and tests/copy.rs.
+[[promise]]
+name = "write-waits-only-when-unreachable"
+says = "**A write waits** only when the vault cannot be reached (rate limit, network, 1Password unavailable), or behind writes waiting on its item."
+source = "docs/adr/0003-writes-wait-in-a-factum-log.md:12"
+check = ["test"]
+
+# Kept by tests/pending.rs (a_create_whose_answer_was_lost_is_found_by_the_next_sync_not_made_twice,
+# two_processes_syncing_at_once_push_each_operation_once,
+# a_create_a_rate_limit_refused_is_made_even_beside_an_item_of_its_title) and tests/staged.rs
+# (a_folded_create_whose_answer_was_lost_is_found_by_its_edited_title_not_made_twice).
+[[promise]]
+name = "create-at-most-once"
+says = "**A create at most once**: marked attempted before its call; an attempted create is looked for by title and tag in the Sync's items, and taken if there, made again if not."
+source = "docs/adr/0003-writes-wait-in-a-factum-log.md:24"
+check = ["test"]
+
+# Kept by tests/staged.rs (on_demand_writes_are_staged_with_no_call_and_pushed_folded_in_one_request,
+# staged_writes_are_sealed_and_survive_a_crash_before_the_push) and tests/copy.rs
+# (on_demand_each_read_names_the_command_that_pushes_what_waits).
+[[promise]]
+name = "on-demand-write-staged"
+says = "Each is a pending write (ADR 0003, sealed, owner-only), answered at once as a read shows it, its write warning saying it is staged and naming the tool's push command."
+source = "docs/adr/0006-on-demand-writes-are-staged-and-pushed-together.md:15"
+check = ["test"]
+why = "one process stages its own write in its own order and answers it; no two things run at once in it, so a test of the staged write and its read keeps it"
