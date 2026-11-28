@@ -14,12 +14,12 @@ const STALE: Duration = Duration::ZERO;
 /// A Sync of a Copy that does not know its vault's id yet.
 const SIGN_IN_AND_LIST: [&str; 3] = ["init_client", "VaultsList", "ItemsList"];
 /// What it spends: the `VaultsList` is the sign-in's first vault call.
-const SIGN_IN_AND_LIST_SPENT: Budget = Budget::new(2, 0, 1);
+const SIGN_IN_AND_LIST_SPENT: Budget = Budget::new(1, 0);
 /// A Sync of a Copy that knows it: no `VaultsList`.
 const KNOWN_AND_LIST: [&str; 2] = ["init_client", "ItemsList"];
 /// What it spends: the `ItemsList` is the sign-in's first vault call.
-const KNOWN_AND_LIST_SPENT: Budget = Budget::new(1, 0, 1);
-const NOTHING: Budget = Budget::new(0, 0, 0);
+const KNOWN_AND_LIST_SPENT: Budget = Budget::new(1, 0);
+const NOTHING: Budget = Budget::new(0, 0);
 
 /// A new, empty directory for one test's Copy.
 fn dir(test: &str) -> PathBuf {
@@ -70,7 +70,7 @@ fn three(stand: &Stand, path: &Path) -> Vec<String> {
             template("c", "VALUE-C"),
         ])
         .unwrap();
-    assert_eq!(stand.budget(), Budget::new(1, 1, 0));
+    assert_eq!(stand.budget(), Budget::new(1, 1));
     assert_eq!(stand.calls(), ["ItemsCreateAll"]);
     made.into_iter().map(|i| i.id).collect()
 }
@@ -146,14 +146,14 @@ fn a_write_keeps_what_the_client_answered_and_reads_nothing_back() {
     let ids = three(&stand, &path);
     let mut c = open(&stand, &path, HOUR);
     let edited = c.edit(&ids[0], &template("a2", "VALUE-A2")).unwrap();
-    assert_eq!(stand.budget(), Budget::new(3, 1, 1));
+    assert_eq!(stand.budget(), Budget::new(3, 1));
     assert_eq!(stand.calls(), ["init_client", "ItemsGetAll", "ItemsPut"]);
     let kept = c.find(&ids[0]).unwrap().unwrap();
     assert_eq!((kept.title.as_str(), kept.version), ("a2", edited.version));
     assert_eq!(kept.fields[0].value, "VALUE-A2");
     c.delete_all(&[&ids[1]]).unwrap();
     c.archive_all(&[&ids[2]]).unwrap();
-    assert_eq!(stand.budget(), Budget::new(3, 2, 0));
+    assert_eq!(stand.budget(), Budget::new(3, 2));
     assert_eq!(stand.calls(), ["ItemsDeleteAll", "ItemsArchive"]);
     assert_eq!(titles(&mut c), ["a2"]);
     // Untagged by an edit, an item is no longer the Copy's.
@@ -188,7 +188,7 @@ fn nothing_is_plain_in_its_directory_after_any_operation() {
         "no temporary file is left"
     );
     // The Sync's list, the edit's get and Put, the delete.
-    assert_eq!(stand.budget(), Budget::new(4, 2, 1));
+    assert_eq!(stand.budget(), Budget::new(4, 2));
 }
 
 #[test]
@@ -244,7 +244,7 @@ fn a_sync_keeps_the_untagged_items_it_listed_in_memory_alone() {
     let mut theirs = template("UNTAGGED-github", "VALUE-G");
     theirs.tags = vec!["personal".into()];
     let made = c.create_all(&[theirs]).unwrap();
-    assert_eq!(stand.budget(), Budget::new(2, 1, 1));
+    assert_eq!(stand.budget(), Budget::new(2, 1));
     stand.calls();
     // A warm Copy within its Life: no Sync in this process, no call.
     let mut warm = open(&stand, &path, HOUR);
@@ -282,7 +282,7 @@ fn a_sync_of_a_vault_the_service_account_does_not_see_answers_no_vault() {
     let path = dir("no_vault").join("copy");
     let mut c = Copy::with_core(stand.clone(), &path, TOKEN, "nope", TOOL, HOUR);
     assert_eq!(c.sync(), Err(opcore::Error::NoVault("nope".into())));
-    assert_eq!(stand.budget(), Budget::new(2, 0, 1));
+    assert_eq!(stand.budget(), Budget::new(1, 0));
     assert_eq!(stand.calls(), ["init_client", "VaultsList"]);
 }
 
@@ -362,7 +362,7 @@ fn a_remembered_vault_gone_from_its_id_is_found_again_once_and_the_call_retried(
     let mut c = open(&stand, &path, STALE);
     assert_eq!(titles(&mut c), ["a", "b", "c"]);
     // The list on the gone id spent nothing; the `VaultsList` is the first call.
-    assert_eq!(stand.budget(), Budget::new(2, 0, 1));
+    assert_eq!(stand.budget(), Budget::new(1, 0));
     assert_eq!(
         stand.calls(),
         ["init_client", "ItemsList", "VaultsList", "ItemsList"]
@@ -372,7 +372,7 @@ fn a_remembered_vault_gone_from_its_id_is_found_again_once_and_the_call_retried(
     stand.0.borrow_mut().scratch = Some("v4".into());
     let mut c = open(&stand, &path, HOUR);
     c.create_all(&[template("d", "VALUE-D")]).unwrap();
-    assert_eq!(stand.budget(), Budget::new(3, 1, 1));
+    assert_eq!(stand.budget(), Budget::new(2, 1));
     assert_eq!(
         stand.calls(),
         [
@@ -396,7 +396,7 @@ fn a_remembered_vault_no_longer_seen_answers_no_vault() {
     stand.0.borrow_mut().scratch = None;
     let mut c = open(&stand, &path, STALE);
     assert_eq!(c.sync(), Err(opcore::Error::NoVault("scratch".into())));
-    assert_eq!(stand.budget(), Budget::new(2, 0, 1));
+    assert_eq!(stand.budget(), Budget::new(1, 0));
     assert_eq!(stand.calls(), ["init_client", "ItemsList", "VaultsList"]);
 }
 
@@ -411,7 +411,7 @@ fn a_failure_with_the_vault_where_it_was_is_that_failure_not_retried() {
         c.sync(),
         Err(opcore::Error::Failed("the server is down".into()))
     );
-    assert_eq!(stand.budget(), Budget::new(2, 0, 1));
+    assert_eq!(stand.budget(), Budget::new(1, 0));
     assert_eq!(stand.calls(), ["init_client", "ItemsList", "VaultsList"]);
     // The rate limit is never a reason to look the vault up.
     let e = json!({"name": "RateLimitExceeded", "message": "later"});
@@ -472,7 +472,7 @@ fn failures() -> [Failure; 3] {
             name: "network",
             set: network,
             calls: vec!["init_client", "ItemsList", "VaultsList"],
-            spent: Budget::new(2, 0, 1),
+            spent: Budget::new(1, 0),
             why: "connection refused",
         },
         Failure {

@@ -75,9 +75,9 @@ fn rate(s: &Stand) {
 }
 
 /// What a refused call spends: nothing.
-const NOTHING: Budget = Budget::new(0, 0, 0);
+const NOTHING: Budget = Budget::new(0, 0);
 /// A process's sign-in and its Sync's one list: its first vault call.
-const SIGN_IN_AND_LIST: Budget = Budget::new(1, 0, 1);
+const SIGN_IN_AND_LIST: Budget = Budget::new(1, 0);
 
 /// A failure set on the stand-in for its next call.
 type Fail = fn(&Stand);
@@ -89,7 +89,7 @@ const FAILURES: [(&str, Fail, Budget); 2] =
     [("network", network, LOOKED_UP), ("rate", rate, NOTHING)];
 
 /// A Client's first call refused, and the `VaultsList` that finds the vault where it was.
-const LOOKED_UP: Budget = Budget::new(2, 0, 1);
+const LOOKED_UP: Budget = Budget::new(1, 0);
 
 fn titles(c: &mut Copy<Stand>) -> Vec<String> {
     let mut t: Vec<String> = c.items().unwrap().iter().map(|i| i.title.clone()).collect();
@@ -231,7 +231,7 @@ fn the_next_sync_pushes_each_item_in_order_and_reads_nothing_back() {
     let mut next = open(&stand, &path, STALE);
     assert_eq!(titles(&mut next), ["a", "c", "d"]);
     // A round of each item's first write, then d's edit behind its create.
-    assert_eq!(stand.budget(), Budget::new(7, 4, 1));
+    assert_eq!(stand.budget(), Budget::new(7, 4));
     assert_eq!(
         stand.calls(),
         [
@@ -281,7 +281,7 @@ fn a_push_cut_off_by_a_rate_limit_leaves_the_rest_pending_and_retries_them() {
     next.items().unwrap();
     assert_eq!(
         stand.budget(),
-        Budget::new(3, 1, 1),
+        Budget::new(3, 1),
         "the refused Put spent nothing"
     );
     assert_eq!(
@@ -294,7 +294,7 @@ fn a_push_cut_off_by_a_rate_limit_leaves_the_rest_pending_and_retries_them() {
     std::thread::sleep(BACKOFF);
     let mut later = open(&stand, &path, STALE);
     later.items().unwrap();
-    assert_eq!(stand.budget(), Budget::new(5, 2, 1));
+    assert_eq!(stand.budget(), Budget::new(5, 2));
     assert_eq!(
         stand.calls(),
         ["init_client", "ItemsList", "ItemsPut", "ItemsPut"]
@@ -318,7 +318,7 @@ fn an_edit_keeps_another_hosts_change_and_names_each_field_it_overwrote() {
     assert_eq!(in_vault(&stand, &ids[0], 0), "VALUE-A2");
     assert_eq!(in_vault(&stand, &ids[0], 1), "VALUE-AG-THEIRS");
     assert!(next.write_warnings().is_empty());
-    assert_eq!(stand.budget(), Budget::new(3, 1, 1));
+    assert_eq!(stand.budget(), Budget::new(3, 1));
     assert_eq!(
         stand.calls(),
         [
@@ -337,7 +337,7 @@ fn an_edit_keeps_another_hosts_change_and_names_each_field_it_overwrote() {
     change(&stand, &ids[0], 0, "VALUE-A-THEIRS");
     let mut last = open(&stand, &path, STALE);
     last.items().unwrap();
-    assert_eq!(stand.budget(), Budget::new(3, 1, 1));
+    assert_eq!(stand.budget(), Budget::new(3, 1));
     assert_eq!(in_vault(&stand, &ids[0], 0), "VALUE-A3");
     let [w] = last.write_warnings() else {
         panic!("{:?}", last.write_warnings())
@@ -362,7 +362,7 @@ fn a_create_whose_answer_was_lost_is_found_by_the_next_sync_not_made_twice() {
     assert_eq!(count(&stand, "d"), 1);
     assert_eq!(
         stand.budget(),
-        Budget::new(3, 1, 1),
+        Budget::new(2, 1),
         "made, its answer lost, the vault looked up"
     );
     stand.calls();
@@ -422,7 +422,7 @@ fn two_processes_syncing_at_once_push_each_operation_once() {
     let mut first = open(&stand, &path, STALE);
     first.items().unwrap();
     // Two sign-ins' lists, one create, one Put.
-    assert_eq!(stand.budget(), Budget::new(5, 2, 2));
+    assert_eq!(stand.budget(), Budget::new(5, 2));
     let calls = stand.calls();
     let made = |m: &str| calls.iter().filter(|c| *c == m).count();
     assert_eq!(
@@ -519,7 +519,7 @@ fn a_create_a_rate_limit_refused_is_made_even_beside_an_item_of_its_title() {
     next.items().unwrap();
     assert!(next.pending().unwrap().is_empty());
     assert_eq!(count(&stand, "a"), 2, "a rate limit made nothing to find");
-    assert_eq!(stand.budget(), Budget::new(2, 1, 1));
+    assert_eq!(stand.budget(), Budget::new(2, 1));
 }
 
 #[test]
@@ -584,7 +584,7 @@ fn a_write_by_the_vault_id_of_a_pushed_create_waits_on_that_item() {
         (d.id.as_str(), d.fields[0].value.as_str()),
         (made.as_str(), "VALUE-D2")
     );
-    assert_eq!(stand.budget(), Budget::new(4, 2, 1));
+    assert_eq!(stand.budget(), Budget::new(4, 2));
 }
 
 /// A Copy in `d` holding a, b and c, with an edit of a waiting: its path, and the ids.
@@ -626,7 +626,7 @@ fn once_a_sync_pushed_every_write_another_token_reads_with_no_error_and_no_warni
         .unwrap();
     assert_eq!(pending(&mut rotated), [("b".to_string(), "edit")]);
     // The push's sign-in, list and Put; the other token's sign-in and Sync.
-    assert_eq!(stand.budget(), Budget::new(5, 1, 2));
+    assert_eq!(stand.budget(), Budget::new(4, 1));
 }
 // The push's sign-in, list and Put; the other token's sign-in, its VaultsList (the Copy is not its own) and Sync.
 #[test]
@@ -650,7 +650,7 @@ fn writes_another_token_sealed_are_left_out_of_reads_with_a_warning_and_refuse_w
 
     assert_eq!(
         stand.budget(),
-        Budget::new(2, 0, 1),
+        Budget::new(1, 0),
         "a Copy it cannot open: a VaultsList"
     );
     stand.calls();
@@ -678,7 +678,7 @@ fn writes_another_token_sealed_are_left_out_of_reads_with_a_warning_and_refuse_w
     // The token that sealed it still pushes it.
     let mut sealer = open(&stand, &path, STALE);
     assert_eq!(titles(&mut sealer), ["a", "b", "c"]);
-    assert_eq!(stand.budget(), Budget::new(4, 1, 1));
+    assert_eq!(stand.budget(), Budget::new(3, 1));
     assert_eq!(in_vault(&stand, &ids[0], 0), "VALUE-A2");
     assert!(!file.exists());
 }
@@ -707,7 +707,7 @@ fn pushing_10_queued_creates_is_one_create_all_of_one_read_and_one_write() {
     let mut next = open(&stand, &path, STALE);
     next.items().unwrap();
     // The sign-in's first call, then the push: 1 read, 1 write (10 alone).
-    assert_eq!(stand.budget(), Budget::new(2, 1, 1));
+    assert_eq!(stand.budget(), Budget::new(2, 1));
     assert_eq!(
         stand.calls(),
         ["init_client", "ItemsList", "ItemsCreateAll"]
@@ -752,7 +752,7 @@ fn pushing_60_queued_deletes_is_two_delete_all() {
     stand.0.borrow_mut().got.clear();
     let mut next = open(&stand, &path, STALE);
     assert_eq!(titles(&mut next), Vec::<String>::new());
-    assert_eq!(stand.budget(), Budget::new(3, 2, 1));
+    assert_eq!(stand.budget(), Budget::new(3, 2));
     assert_eq!(
         stand.calls(),
         [
@@ -800,7 +800,7 @@ fn a_delete_batch_the_vault_refuses_is_dropped_and_the_next_batch_is_sent() {
     );
     let mut next = open(&stand, &path, STALE);
     next.items().unwrap();
-    assert_eq!(stand.budget(), Budget::new(2, 1, 1));
+    assert_eq!(stand.budget(), Budget::new(2, 1));
     assert_eq!(
         stand.calls(),
         [
@@ -834,7 +834,7 @@ fn an_items_later_write_waits_for_its_earlier_one_while_other_items_batch() {
     let mut next = open(&stand, &path, STALE);
     next.items().unwrap();
     // d, e and f made in one call; d's edit after it, in the next round.
-    assert_eq!(stand.budget(), Budget::new(4, 2, 1));
+    assert_eq!(stand.budget(), Budget::new(4, 2));
     assert_eq!(
         stand.calls(),
         ["init_client", "ItemsList", "ItemsCreateAll", "ItemsPut"]
@@ -856,7 +856,7 @@ fn a_batch_the_vault_takes_but_one_of_lands_the_others_and_keeps_that_one_pendin
     stand.calls();
     let mut next = open(&stand, &path, STALE);
     next.items().unwrap();
-    assert_eq!(stand.budget(), Budget::new(2, 1, 1));
+    assert_eq!(stand.budget(), Budget::new(2, 1));
     assert_eq!(
         stand.calls(),
         ["init_client", "ItemsList", "ItemsCreateAll"]
@@ -870,7 +870,7 @@ fn a_batch_the_vault_takes_but_one_of_lands_the_others_and_keeps_that_one_pendin
     let mut later = open(&stand, &path, STALE);
     later.items().unwrap();
     // e alone: neither d nor f is made again.
-    assert_eq!(stand.budget(), Budget::new(2, 1, 1));
+    assert_eq!(stand.budget(), Budget::new(2, 1));
     assert_eq!(
         stand.calls(),
         ["init_client", "ItemsList", "ItemsCreateAll"]
@@ -890,7 +890,7 @@ fn a_batch_item_the_vault_refuses_is_dropped_alone_with_a_warning() {
     stand.calls();
     let mut next = open(&stand, &path, STALE);
     next.items().unwrap();
-    assert_eq!(stand.budget(), Budget::new(2, 1, 1));
+    assert_eq!(stand.budget(), Budget::new(2, 1));
     assert_eq!(
         stand.calls(),
         ["init_client", "ItemsList", "ItemsCreateAll"]

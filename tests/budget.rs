@@ -179,7 +179,7 @@ fn rows() -> Vec<Row> {
             assert!(c.pending().unwrap().is_empty());
         },
     ));
-    assert_eq!(rows.last().unwrap().spent, Budget::new(5, 3, 1));
+    assert_eq!(rows.last().unwrap().spent, Budget::new(5, 3));
 
     for (operation, n) in [("Create 1 item", 1), ("Create 10 items", 10)] {
         let (stand, path) = (Stand::default(), dir(operation));
@@ -244,7 +244,7 @@ fn rows() -> Vec<Row> {
         ]
     );
     // One call per write spent 10 + 2 + 60 writes.
-    assert_eq!(push.spent, Budget::new(8, 5, 1));
+    assert_eq!(push.spent, Budget::new(8, 5));
 
     let (stand, path) = (Stand::default(), dir("attempted"));
     holding(&stand, &path, 3);
@@ -291,8 +291,8 @@ fn table(rows: &[Row]) -> String {
          what its scenarios spend on the stand-in Core; \
          `UPDATE_BUDGET=1 cargo test --test budget` rewrites it. Each cost is \
          ADR 0001's, as `tests/stand/mod.rs` (`COST`) holds it. Each operation \
-         is a new process: its first vault call spends one read and one of the \
-         account's daily requests.\n\n\
+         is a new process: its first vault call spends one read. The account's \
+         daily requests count each read and each write.\n\n\
          | Operation | Core calls | Reads | Writes | Account requests |\n\
          |---|---|---|---|---|\n",
     );
@@ -303,7 +303,7 @@ fn table(rows: &[Row]) -> String {
             calls(&r.calls),
             r.spent.reads,
             r.spent.writes,
-            r.spent.account
+            r.spent.account()
         ));
     }
     t
@@ -356,7 +356,7 @@ fn the_stand_ins_costs_are_adr_0001s() {
     let mut named = Vec::new();
     for (methods, reads, writes) in &measured {
         for m in methods {
-            assert_eq!(cost(m), Budget::new(*reads, *writes, 0), "{m}");
+            assert_eq!(cost(m), Budget::new(*reads, *writes), "{m}");
             named.push(m.as_str());
         }
     }
@@ -365,8 +365,70 @@ fn the_stand_ins_costs_are_adr_0001s() {
     }
     let adr = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(ADR)).unwrap();
     let first = format!(
-        "Each sign-in's first vault call: {} read, {} of the account's",
-        FIRST_CALL.reads, FIRST_CALL.account
+        "A sign-in's first vault call: {} read; the rows follow it. The account's 1000/day count each read and write",
+        FIRST_CALL.reads
     );
     assert!(adr.contains(&first), "ADR 0001 does not say: {first}");
+}
+
+/// What a push on demand spends of `creates` new items, edits of
+/// `edits` and deletes of `deletes` of the items it held, each staged by a
+/// process of its own.
+fn push_of(test: &str, creates: usize, edits: usize, deletes: usize) -> Budget {
+    let (stand, path) = (Stand::default(), dir(test));
+    let ids = holding(&stand, &path, edits + deletes);
+    for t in templates(creates) {
+        on_demand(&stand, &path).create_all(&[t]).unwrap();
+    }
+    for id in &ids[..edits] {
+        on_demand(&stand, &path)
+            .edit(id, &template("edited"))
+            .unwrap();
+    }
+    let deleted: Vec<&str> = ids[edits..].iter().map(String::as_str).collect();
+    if !deleted.is_empty() {
+        on_demand(&stand, &path).delete_all(&deleted).unwrap();
+    }
+    stand.calls();
+    on_demand(&stand, &path).push().unwrap();
+    stand.budget()
+}
+
+/// The account's daily requests count each read and each write: what
+/// optokens' steps spent on `sesame-scratch` on 2026-11-28 (ADR 0001), each
+/// as (reads, writes, the account's requests).
+#[test]
+fn the_account_counts_each_read_and_write_as_measured() {
+    let first_sync = {
+        let stand = Stand::default();
+        open(&stand, &dir("first-sync"), STALE).items().unwrap();
+        stand.budget()
+    };
+    let put_now = {
+        let (stand, path) = (Stand::default(), dir("put-now"));
+        holding(&stand, &path, 0);
+        open(&stand, &path, HOUR)
+            .create_all(&[template("new")])
+            .unwrap();
+        stand.budget()
+    };
+    let measured = [
+        ("first Sync on a new host", first_sync, (1, 0, 1)),
+        ("put --now of a new Secret", put_now, (2, 1, 3)),
+        (
+            "push of 3 creates, 1 edit, 2 deletes",
+            push_of("push-3-1-2", 3, 1, 2),
+            (5, 3, 8),
+        ),
+        ("push of one edit", push_of("push-edit", 0, 1, 0), (3, 1, 4)),
+        (
+            "push of 4 deletes",
+            push_of("push-4-deletes", 0, 0, 4),
+            (2, 1, 3),
+        ),
+    ];
+    for (step, spent, (reads, writes, account)) in measured {
+        assert_eq!(spent, Budget::new(reads, writes), "{step}");
+        assert_eq!(spent.account(), account, "{step}");
+    }
 }

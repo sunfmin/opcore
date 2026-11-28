@@ -10,22 +10,23 @@ pub const TOKEN: &str = "ops_KNOWN-TOKEN";
 /// A second token the stand-in signs in.
 pub const OTHER_TOKEN: &str = "ops_OTHER-TOKEN";
 
-/// What Core calls spend of the service account's Budget, and of the
-/// account's daily requests (ADR 0001).
+/// What Core calls spend of the service account's Budget: its reads and
+/// writes. The account's 1000 requests a day count each of them (ADR 0001).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Budget {
     pub reads: u32,
     pub writes: u32,
-    pub account: u32,
 }
 
 impl Budget {
-    pub const fn new(reads: u32, writes: u32, account: u32) -> Budget {
-        Budget {
-            reads,
-            writes,
-            account,
-        }
+    pub const fn new(reads: u32, writes: u32) -> Budget {
+        Budget { reads, writes }
+    }
+
+    /// What it spends of the account's daily requests: each read and each
+    /// write (ADR 0001, measured 2026-11-28).
+    pub const fn account(&self) -> u32 {
+        self.reads + self.writes
     }
 }
 
@@ -33,29 +34,28 @@ impl std::ops::AddAssign for Budget {
     fn add_assign(&mut self, b: Budget) {
         self.reads += b.reads;
         self.writes += b.writes;
-        self.account += b.account;
     }
 }
 
 /// What each sign-in's first vault call spends besides its own cost: one
-/// read, and one of the account's requests (ADR 0001).
-pub const FIRST_CALL: Budget = Budget::new(1, 0, 1);
+/// read (ADR 0001).
+pub const FIRST_CALL: Budget = Budget::new(1, 0);
 
 /// What each Core method spends, as ADR 0001 measured it on the real Core:
 /// the one home of these numbers, which `tests/budget.rs` checks the ADR's
 /// table against. A call the stand-in fails (a rate limit, the network, a
 /// batch too large) spends nothing.
 pub const COST: [(&str, Budget); 10] = [
-    ("init_client", Budget::new(0, 0, 0)),
-    ("ItemsList", Budget::new(0, 0, 0)),
-    ("ItemsGetAll", Budget::new(0, 0, 0)),
-    ("ItemsGet", Budget::new(1, 0, 0)),
-    ("ItemsCreateAll", Budget::new(1, 1, 0)),
-    ("ItemsDeleteAll", Budget::new(1, 1, 0)),
-    ("ItemsPut", Budget::new(2, 1, 0)),
-    ("ItemsArchive", Budget::new(2, 1, 0)),
-    ("VaultsList", Budget::new(1, 0, 0)),
-    ("ItemsDelete", Budget::new(2, 1, 0)),
+    ("init_client", Budget::new(0, 0)),
+    ("ItemsList", Budget::new(0, 0)),
+    ("ItemsGetAll", Budget::new(0, 0)),
+    ("ItemsGet", Budget::new(1, 0)),
+    ("ItemsCreateAll", Budget::new(1, 1)),
+    ("ItemsDeleteAll", Budget::new(1, 1)),
+    ("ItemsPut", Budget::new(2, 1)),
+    ("ItemsArchive", Budget::new(2, 1)),
+    ("VaultsList", Budget::new(0, 0)),
+    ("ItemsDelete", Budget::new(2, 1)),
 ];
 
 /// The cost of `method`, from `COST`.

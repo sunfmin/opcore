@@ -4,9 +4,10 @@ Felix, 2026-11-28: 「用户积累了一定的更改之后，一定要用批量�
 
 ## Context
 
-Each process that reaches 1Password spends one of the account's 1000
-requests a day, and each write is a call of its own (`docs/budget.md`): ten
-`put`s of a tool are ten processes, ten requests, ten writes.
+Each process that reaches 1Password signs in and spends a read, and each
+write is a call of its own (`docs/budget.md`): ten `put`s of a tool are ten
+processes, ten writes, and the account's daily requests count each read and
+write (ADR 0007).
 
 ## Decision
 
@@ -17,7 +18,7 @@ requests a day, and each write is a call of its own (`docs/budget.md`): ten
   the person chose when 1Password is reached; a write is no exception.
 - **A Life writes through**, as before: its tool chose to be current.
 - **`pending`** lists each staged write: the item's title, the kind, when.
-- **`push`** sends them all in one process, one of the account's requests:
+- **`push`** sends them all in one process:
   one sign-in, one `ItemsList`, one `ItemsGetAll` of what changed and of
   the items to edit, so each is merged on the item as 1Password holds it
   then (ADR 0003), the creates in one `ItemsCreateAll`, one `ItemsPut` per

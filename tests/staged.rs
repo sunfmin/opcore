@@ -1,7 +1,7 @@
 //! Writes staged on a Copy on demand (ADR 0006): each is kept in the sealed
 //! pending writes with no Core call and answered at once; `push` folds each
 //! item's staged writes into one operation and sends them all in one
-//! process: one of the account's requests.
+//! process, one sign-in.
 mod stand;
 
 use opcore::{Copy, FieldType, ItemField, ItemParams, PendingWrite, Syncs};
@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 const TOOL: &str = "sesame";
 const HOUR: Duration = Duration::from_secs(3600);
-const NOTHING: Budget = Budget::new(0, 0, 0);
+const NOTHING: Budget = Budget::new(0, 0);
 
 fn dir(test: &str) -> PathBuf {
     let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -181,7 +181,7 @@ fn on_demand_writes_are_staged_with_no_call_and_pushed_folded_in_one_request() {
 
     // Its calls are `docs/budget.md`'s row, which tests/budget.rs checks.
     c.push().unwrap();
-    assert_eq!(stand.budget(), Budget::new(5, 3, 1), "one account request");
+    assert_eq!(stand.budget(), Budget::new(5, 3), "one sign-in");
     assert!(c.pending().unwrap().is_empty());
     assert!(c.write_warnings().iter().all(|w| !w.contains("refused")));
     let mut want: Vec<String> = (0..10).map(|n| format!("n{n}")).collect();
