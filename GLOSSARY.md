@@ -35,9 +35,17 @@ Making the Copy the vault's again: one list of the vault, then one batch get of 
 A write the vault could not take (rate limit, network, 1Password unavailable), kept sealed beside the Copy until a Sync pushes it; reads show its result.
 _Avoid_: queue, outbox (factum's word for actions).
 
+**Staged write**:
+A write a Copy on demand keeps as a pending write without trying 1Password, answered at once, until the tool pushes.
+_Avoid_: draft, buffered write.
+
 **Push**:
-A Sync's replay of the pending writes on the vault's current items, in rounds: each round every item's first pending write, its creates and deletes batched; one item's writes in order.
+A Sync's replay of the pending writes on the vault's current items, in rounds: each round every item's first pending write, its creates and deletes batched; one item's writes in order. Staged writes go in one round, each item's folded into one.
 _Avoid_: flush, upload.
+
+**Fold**:
+One item's staged writes made one operation before a push: a create and its edits one create, edits one put, any removal one removal, a create and its removal nothing.
+_Avoid_: squash, merge (a merge is an edit's change made on the vault's current item).
 
 **Local id**:
 The id a pending create's item answers by until it is pushed; afterwards it names the vault's id.

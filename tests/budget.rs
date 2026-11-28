@@ -151,6 +151,36 @@ fn rows() -> Vec<Row> {
         },
     ));
 
+    // Staged on demand (ADR 0006): each write a process of its own.
+    let (stand, path) = (Stand::default(), dir("staged"));
+    let ids = holding(&stand, &path, 3);
+    rows.push(row(
+        "Stage 10 creates, 3 edits of one item and 2 deletes on demand",
+        &stand,
+        || {
+            for t in templates(10) {
+                on_demand(&stand, &path).create_all(&[t]).unwrap();
+            }
+            for n in 0..3 {
+                let edited = template(&format!("edited{n}"));
+                on_demand(&stand, &path).edit(&ids[0], &edited).unwrap();
+            }
+            for id in &ids[1..] {
+                on_demand(&stand, &path).delete_all(&[id]).unwrap();
+            }
+        },
+    ));
+    rows.push(row(
+        "Push of those, each item's writes folded into one",
+        &stand,
+        || {
+            let mut c = on_demand(&stand, &path);
+            c.push().unwrap();
+            assert!(c.pending().unwrap().is_empty());
+        },
+    ));
+    assert_eq!(rows.last().unwrap().spent, Budget::new(5, 3, 1));
+
     for (operation, n) in [("Create 1 item", 1), ("Create 10 items", 10)] {
         let (stand, path) = (Stand::default(), dir(operation));
         holding(&stand, &path, 0);

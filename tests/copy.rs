@@ -703,7 +703,7 @@ fn on_demand_each_read_names_the_command_that_pushes_what_waits() {
     let (stand, path) = (Stand::default(), dir("on-demand-pending").join("copy"));
     three(&stand, &path);
     let mut c = on_demand(&stand, &path);
-    (failures()[1].set)(&stand);
+    // Staged (ADR 0006): no call.
     c.create_all(&[template("d", "VALUE-D")]).unwrap();
     assert_eq!(titles(&mut c), ["a", "b", "c", "d"]);
     let w = c.warning().unwrap();
