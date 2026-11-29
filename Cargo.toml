@@ -39,3 +39,25 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.wasmi_collections]
 opt-level = 3
+# The pending writes are a factum log, each tick a sealed write of its file
+# (serde_json, XChaCha20-Poly1305, uuid v7): unoptimized, they are most of a
+# debug test's CPU. With these, `tests/budget.rs`'s table takes 0.30 s of CPU
+# where it took 0.50 s (opcore#46).
+[profile.dev.package.factum]
+opt-level = 3
+[profile.dev.package.factum-core]
+opt-level = 3
+[profile.dev.package.factum-store]
+opt-level = 3
+[profile.dev.package.factum-sealed]
+opt-level = 3
+[profile.dev.package.serde_json]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.poly1305]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.uuid]
+opt-level = 3
