@@ -439,15 +439,17 @@ impl<C: Core> Copy<C> {
                 .as_ref()
                 .is_some_and(|e| !matches!(e, Error::RateLimited(_)));
         let mut made = Vec::new();
+        let mut writes = Vec::new();
         for t in templates {
             let id = Log::new_local();
+            made.push(created(&id, t));
             let op = Op::Create {
                 params: t.clone(),
                 attempted,
             };
-            self.queue(&id, op, &t.title, why.as_ref())?;
-            made.push(created(&id, t));
+            writes.push((id, op, t.title.clone()));
         }
+        self.queue(writes, why.as_ref())?;
         Ok(made)
     }
 
@@ -477,7 +479,7 @@ impl<C: Core> Copy<C> {
             change,
             base_version: base.version,
         };
-        self.queue(id, op, &base.title, why.as_ref())?;
+        self.queue(vec![(id.to_string(), op, base.title)], why.as_ref())?;
         Ok(item)
     }
 
@@ -522,15 +524,15 @@ impl<C: Core> Copy<C> {
             .iter()
             .map(|id| self.base(id, why.as_ref()))
             .collect::<Result<_, _>>()?;
-        for (id, base) in later.iter().zip(bases) {
+        let writes = later.iter().zip(bases).map(|(id, base)| {
             let base_version = base.version;
             let op = match archive {
                 true => Op::Archive { base_version },
                 false => Op::Delete { base_version },
             };
-            self.queue(id, op, &base.title, why.as_ref())?;
-        }
-        Ok(())
+            (id.to_string(), op, base.title)
+        });
+        self.queue(writes.collect(), why.as_ref())
     }
 
     /// A write is refused, calling nothing, while pending writes another
@@ -559,26 +561,41 @@ impl<C: Core> Copy<C> {
         Ok(view.pending.iter().any(|p| p.id == id))
     }
 
-    /// Records `op` on item `id` as pending.
-    fn queue(&mut self, id: &str, op: Op, title: &str, why: Option<&Error>) -> Result<(), Error> {
+    /// Records each `(id, op, title)`, the operation on item `id` (titled
+    /// `title`), as pending, in order.
+    fn queue(
+        &mut self,
+        writes: Vec<(String, Op, String)>,
+        why: Option<&Error>,
+    ) -> Result<(), Error> {
+        if writes.is_empty() {
+            return Ok(());
+        }
         let ids = self.view()?.ids.clone();
-        let name = op.name();
+        let named: Vec<(&str, String)> = writes
+            .iter()
+            .map(|(_, op, t)| (op.name(), t.clone()))
+            .collect();
         let log = self.log(true)?.expect("created");
-        log.write(id, op, &ids)?;
+        let written = log.write(writes.into_iter().map(|(id, op, _)| (id, op)), &ids);
         self.view = None;
+        written?;
         let file = self.log_path.display();
-        let w = match (&self.syncs, why) {
-            (Syncs::OnDemand { push }, None) => {
-                format!("the {name} of `{title}` is staged in `{file}`; `{push}` pushes it")
-            }
-            (_, why) => {
-                let why = why.map_or_else(|| "a write before it waits".into(), Error::to_string);
-                format!(
-                    "1Password could not take the {name} of `{title}` now ({why}); it waits in `{file}` for the next Sync"
-                )
-            }
-        };
-        warn(&mut self.write_warnings, w);
+        for (name, title) in named {
+            let w = match (&self.syncs, why) {
+                (Syncs::OnDemand { push }, None) => {
+                    format!("the {name} of `{title}` is staged in `{file}`; `{push}` pushes it")
+                }
+                (_, why) => {
+                    let why =
+                        why.map_or_else(|| "a write before it waits".into(), Error::to_string);
+                    format!(
+                        "1Password could not take the {name} of `{title}` now ({why}); it waits in `{file}` for the next Sync"
+                    )
+                }
+            };
+            warn(&mut self.write_warnings, w);
+        }
         Ok(())
     }
 

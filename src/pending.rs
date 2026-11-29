@@ -477,22 +477,27 @@ impl Log {
         local_id(Uuid::now_v7())
     }
 
-    /// Records `op` on the item `id` (by `ids`, as `Reading::ids`, the
-    /// stream of the item it names), and queues its push.
+    /// Records each `(id, op)`, `op` on the item `id` (by `ids`, as
+    /// `Reading::ids`, the stream of the item it names), in order, and
+    /// queues their pushes: one settle for them all, as each tick is a
+    /// durable write of the file.
     pub(crate) fn write(
         &self,
-        id: &str,
-        op: Op,
+        writes: impl IntoIterator<Item = (String, Op)>,
         ids: &BTreeMap<String, String>,
     ) -> Result<(), Error> {
-        let params = WriteParams {
-            stream: Log::stream_of(id, ids),
-            id: id.to_string(),
-            op,
-        };
-        self.submit(Write::NAME, params)
-            .map_err(|e| fail(&self.path, e))?;
-        self.settle()
+        let submitted = writes.into_iter().try_for_each(|(id, op)| {
+            let params = WriteParams {
+                stream: Log::stream_of(&id, ids),
+                id,
+                op,
+            };
+            self.submit(Write::NAME, params)
+                .map_err(|e| fail(&self.path, e))
+        });
+        // What was submitted is settled even when a later one failed.
+        let settled = self.settle();
+        submitted.and(settled)
     }
 
     /// The read model, as the last tick of any process left it.
