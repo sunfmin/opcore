@@ -1,0 +1,25 @@
+{
+  "tip": "3a9f03783c8aea01a24d0a888338f680e1f7cef4",
+  "from": "fa61126ff5633882accc28e5aa00a434ef1f2cf2",
+  "pool": 4,
+  "drawn": {
+    "rust": [
+      {
+        "name": "src/http.rs:146:9: replace Http<D>::exchange -> Result<(Response, bool), Fresh> with Ok((Default::default(), false))",
+        "outcome": "unviable"
+      },
+      {
+        "name": "src/http.rs:146:12: delete ! in Http<D>::exchange",
+        "outcome": "killed"
+      },
+      {
+        "name": "src/http.rs:163:9: replace <impl Dial for TlsDial>::dial -> std::io::Result<Tls> with Ok(Default::default())",
+        "outcome": "unviable"
+      },
+      {
+        "name": "src/http.rs:146:9: replace Http<D>::exchange -> Result<(Response, bool), Fresh> with Ok((Default::default(), true))",
+        "outcome": "unviable"
+      }
+    ]
+  }
+}
