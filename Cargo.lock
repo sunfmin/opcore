@@ -210,7 +210,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 [[package]]
 name = "factum"
 version = "0.1.0"
-source = "git+https://github.com/sunfmin/factum?rev=57db9ec6ca676e9df2bea525c272153e7ffd9c09#57db9ec6ca676e9df2bea525c272153e7ffd9c09"
+source = "git+https://github.com/sunfmin/factum?rev=d368af34017c5cdc4fb4a5e1ef7cf79b7e86941f#d368af34017c5cdc4fb4a5e1ef7cf79b7e86941f"
 dependencies = [
  "factum-core",
  "factum-store",
@@ -222,7 +222,7 @@ dependencies = [
 [[package]]
 name = "factum-core"
 version = "0.1.0"
-source = "git+https://github.com/sunfmin/factum?rev=57db9ec6ca676e9df2bea525c272153e7ffd9c09#57db9ec6ca676e9df2bea525c272153e7ffd9c09"
+source = "git+https://github.com/sunfmin/factum?rev=d368af34017c5cdc4fb4a5e1ef7cf79b7e86941f#d368af34017c5cdc4fb4a5e1ef7cf79b7e86941f"
 dependencies = [
  "serde",
  "serde_json",
@@ -232,7 +232,7 @@ dependencies = [
 [[package]]
 name = "factum-sealed"
 version = "0.1.0"
-source = "git+https://github.com/sunfmin/factum?rev=57db9ec6ca676e9df2bea525c272153e7ffd9c09#57db9ec6ca676e9df2bea525c272153e7ffd9c09"
+source = "git+https://github.com/sunfmin/factum?rev=d368af34017c5cdc4fb4a5e1ef7cf79b7e86941f#d368af34017c5cdc4fb4a5e1ef7cf79b7e86941f"
 dependencies = [
  "chacha20poly1305 0.10.1",
  "factum-core",
@@ -245,7 +245,7 @@ dependencies = [
 [[package]]
 name = "factum-store"
 version = "0.1.0"
-source = "git+https://github.com/sunfmin/factum?rev=57db9ec6ca676e9df2bea525c272153e7ffd9c09#57db9ec6ca676e9df2bea525c272153e7ffd9c09"
+source = "git+https://github.com/sunfmin/factum?rev=d368af34017c5cdc4fb4a5e1ef7cf79b7e86941f#d368af34017c5cdc4fb4a5e1ef7cf79b7e86941f"
 dependencies = [
  "factum-core",
  "serde",
