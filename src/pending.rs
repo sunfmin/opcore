@@ -450,8 +450,9 @@ impl Log {
     }
 
     /// The stream of the item `id`: a create's own, for its local id or the
-    /// vault id it was pushed as; else the vault id's.
-    pub(crate) fn stream_of(id: &str, ids: &BTreeMap<String, String>) -> Uuid {
+    /// vault id it was pushed as; else the vault id's. Two ids share one
+    /// exactly when `vault_id_of` names one item by both.
+    fn stream_of(id: &str, ids: &BTreeMap<String, String>) -> Uuid {
         let local = if id.starts_with(LOCAL) {
             Some(id)
         } else {
@@ -476,10 +477,16 @@ impl Log {
         local_id(Uuid::now_v7())
     }
 
-    /// Records `op` on the item `id` in `stream`, and queues its push.
-    pub(crate) fn write(&self, stream: Uuid, id: &str, op: Op) -> Result<(), Error> {
+    /// Records `op` on the item `id` (by `ids`, as `Reading::ids`, the
+    /// stream of the item it names), and queues its push.
+    pub(crate) fn write(
+        &self,
+        id: &str,
+        op: Op,
+        ids: &BTreeMap<String, String>,
+    ) -> Result<(), Error> {
         let params = WriteParams {
-            stream,
+            stream: Log::stream_of(id, ids),
             id: id.to_string(),
             op,
         };
