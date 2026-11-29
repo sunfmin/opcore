@@ -49,6 +49,78 @@
       "test": "opcore::pending::a_not_found_or_permission_refusal_is_not_queued",
       "hash": "0405a360e1c18a3d",
       "reason": "It checks a write-time not-found/permission refusal returns the error and queues nothing (no file, no warning); the push-refusal test checks a queued write refused at push, a different outcome"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::copy::a_cold_sync_of_82_items_gets_them_in_batches_of_50",
+      "hash": "506059b3f15996ff",
+      "reason": "Its cold Copy (no file, no vault id: VaultsList) of 82 items and the 82 titles and item 81 found map to no assertion of the warm three-item sync; budget.md's 120-item row checks batching on a warm Copy, not a cold one"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::copy::a_copy_that_never_synced_answers_the_failure",
+      "hash": "ba75e6ff6a9f2bca",
+      "reason": "Its setup removes the file, the failed-sync test ages it: an Err from items() with no warning and no spent read is asserted nowhere else; folding it into that loop changes what each case checks"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::copy::a_remembered_vault_gone_from_its_id_is_found_again_once_and_the_call_retried",
+      "hash": "fef38695751921b6",
+      "reason": "Its call order (ItemsList, VaultsList, ItemsList; ItemsCreateAll retried) and the re-learned vault_id in the sealed file are in no budget.md row nor any other test"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::copy::on_demand_a_miss_syncs_once_and_finds_an_item_made_elsewhere",
+      "hash": "27bbd5e93c0a26fd",
+      "reason": "budget.md's miss row maps only the first process's calls and spend; the found value, the second miss making no call and the next process's one Sync map nowhere"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::copy::nothing_is_plain_in_its_directory_after_any_operation",
+      "hash": "ad3f5c41b6c9bba7",
+      "reason": "The ADR 0002 invariant after each operation and no temporary file left are asserted nowhere else; budget.md only sums the spend"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::copy::past_its_life_a_sync_lists_once_and_gets_only_what_changed",
+      "hash": "f62fe61bef67d68d",
+      "reason": "The canonical incremental Sync: the batch get naming only the changed ids, the deleted item gone and the new version are asserted nowhere else; pending's test checks another token's read after a push"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::copy::a_copy_of_another_token_tool_or_a_damaged_one_is_rebuilt_silently",
+      "hash": "2494e7ac9f085aaf",
+      "reason": "Rebuilding a Copy sealed for another token, another tool or damaged is asserted nowhere else; its setups conflict with the stale-Sync test's"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::copy::a_file_from_before_the_vault_id_opens_learns_it_once_and_keeps_it_sealed",
+      "hash": "17b16b30e7b7f188",
+      "reason": "The migration of a file without vault_id (answered offline, learned once, kept only inside the sealed bytes) is asserted nowhere else"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::copy::on_demand_a_copy_synced_a_year_ago_answers_with_no_core_call_and_no_sign_in",
+      "hash": "c6f37d5ada643108",
+      "reason": "A year-old Copy on demand answering titles, finds and values with no warning maps to no assertion of the failing-miss test, whose setup sets a failure; budget.md maps only the spend"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::copy::a_failure_with_the_vault_where_it_was_is_that_failure_not_retried",
+      "hash": "546ee90114e2dcf8",
+      "reason": "That a failure with the vault in place, and a rate limit, are answered as such and not retried is asserted nowhere else; the failed-sync test checks the answer from the copy, not the Err"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::copy::on_demand_with_no_copy_file_the_first_read_syncs_once",
+      "hash": "72d5086944a8949e",
+      "reason": "With no file the first read signs in by VaultsList and gets all; the miss test has a file that knows its vault: setups conflict, and the cold on-demand case is asserted nowhere else"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::copy::within_its_life_it_answers_with_no_core_call_and_no_sign_in",
+      "hash": "c6dd7c78f4472059",
+      "reason": "The canonical Life test: finds by id and title, a value and a miss, all with no call, are asserted nowhere else on that setup"
     }
   ],
   "kept_files": [
@@ -102,7 +174,7 @@
   "measured": {
     "rust": {
       "uncovered_lines": 150,
-      "test_seconds": 4.653
+      "test_seconds": 4.208
     }
   }
 }

@@ -450,8 +450,9 @@ impl Log {
     }
 
     /// The stream of the item `id`: a create's own, for its local id or the
-    /// vault id it was pushed as; else the vault id's.
-    pub(crate) fn stream_of(id: &str, ids: &BTreeMap<String, String>) -> Uuid {
+    /// vault id it was pushed as; else the vault id's. Two ids share one
+    /// exactly when `vault_id_of` names one item by both.
+    fn stream_of(id: &str, ids: &BTreeMap<String, String>) -> Uuid {
         let local = if id.starts_with(LOCAL) {
             Some(id)
         } else {
@@ -476,15 +477,22 @@ impl Log {
         local_id(Uuid::now_v7())
     }
 
-    /// Records each `(stream, id, op)`, `op` on the item `id` in `stream`,
-    /// in order, and queues their pushes: one settle for them all, as each
-    /// tick is a durable write of the file.
+    /// Records each `(id, op)`, `op` on the item `id` (by `ids`, as
+    /// `Reading::ids`, the stream of the item it names), in order, and
+    /// queues their pushes: one settle for them all, as each tick is a
+    /// durable write of the file.
     pub(crate) fn write(
         &self,
-        writes: impl IntoIterator<Item = (Uuid, String, Op)>,
+        writes: impl IntoIterator<Item = (String, Op)>,
+        ids: &BTreeMap<String, String>,
     ) -> Result<(), Error> {
-        let submitted = writes.into_iter().try_for_each(|(stream, id, op)| {
-            self.submit(Write::NAME, WriteParams { stream, id, op })
+        let submitted = writes.into_iter().try_for_each(|(id, op)| {
+            let params = WriteParams {
+                stream: Log::stream_of(&id, ids),
+                id,
+                op,
+            };
+            self.submit(Write::NAME, params)
                 .map_err(|e| fail(&self.path, e))
         });
         // What was submitted is settled even when a later one failed.

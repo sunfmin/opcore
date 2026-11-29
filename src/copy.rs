@@ -400,14 +400,15 @@ impl<C: Core> Copy<C> {
         };
         let mut ids = reading.ids;
         ids.extend(self.held.ids.clone());
-        let stream = |p: &Pending| Log::stream_of(&p.id, &ids);
+        // Read by stream: one item's operations are together.
+        let item = |p: &Pending| Log::vault_id_of(&p.id, &ids).to_string();
         let (mut reaches, mut edited) = (false, BTreeSet::new());
-        for ops in reading.ops.chunk_by(|a, b| stream(a) == stream(b)) {
+        for ops in reading.ops.chunk_by(|a, b| item(a) == item(b)) {
             match (ops[0].attempted(), fold(ops)) {
                 (false, Folded::Nothing) => {}
                 (false, Folded::Edit { changes, .. }) if !changes.is_empty() => {
                     reaches = true;
-                    edited.insert(Log::vault_id_of(&ops[0].id, &ids).to_string());
+                    edited.insert(item(&ops[0]));
                 }
                 _ => reaches = true,
             }
@@ -556,11 +557,8 @@ impl<C: Core> Copy<C> {
             return Ok(false);
         }
         let view = self.view()?;
-        let stream = Log::stream_of(id, &view.ids);
-        Ok(view
-            .pending
-            .iter()
-            .any(|p| Log::stream_of(&p.id, &view.ids) == stream))
+        let id = Log::vault_id_of(id, &view.ids);
+        Ok(view.pending.iter().any(|p| p.id == id))
     }
 
     /// Records each `(id, op, title)`, the operation on item `id` (titled
@@ -579,11 +577,7 @@ impl<C: Core> Copy<C> {
             .map(|(_, op, t)| (op.name(), t.clone()))
             .collect();
         let log = self.log(true)?.expect("created");
-        let written = log.write(
-            writes
-                .into_iter()
-                .map(|(id, op, _)| (Log::stream_of(&id, &ids), id, op)),
-        );
+        let written = log.write(writes.into_iter().map(|(id, op, _)| (id, op)), &ids);
         self.view = None;
         written?;
         let file = self.log_path.display();
