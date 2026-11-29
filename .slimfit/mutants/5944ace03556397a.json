@@ -1,0 +1,40 @@
+{
+  "tree": "f00d3ad06c9838d1c0b819e6ac53e0d89fb8d4bf+d1fba762150c532c",
+  "picker": "codex:01a226bc-2b17-78a0-84de-cc2cfd812b3f:default",
+  "author": "claude-code:afd53a67-a3a7-50c7-a697-67bfbd5c7691:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/copy.rs:406:56: replace == with != in Copy<C>::staged",
+        "why": "Single-operation cases leave the grouping predicate untested, so folding two operations on one item could break unnoticed.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/copy.rs:395:9: replace Copy<C>::staged -> Result<(bool, BTreeSet<String>), Error> with Ok((true, BTreeSet::new()))",
+        "why": "A test that checks whether a push runs can miss that the push lost the IDs of items with staged edits.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/copy.rs:561:45: replace == with != in Copy<C>::waiting",
+        "why": "The comparison needs a case where the queried local ID resolves to a vault ID while another item also has pending work.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/copy.rs:499:9: replace Copy<C>::remove -> Result<(), Error> with Ok(())",
+        "why": "A test that checks only for success can miss that the new batch path silently drops archives and deletes.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/pending.rs:489:9: replace Log::write -> Result<(), Error> with Ok(())",
+        "why": "The caller still returns success and emits warnings, so a test needs to read back the queued batch to detect that nothing was persisted.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "added_lines": 60
+}
