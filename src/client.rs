@@ -562,6 +562,26 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_in_runs_on_the_embedded_core_and_answers_its_refusal() {
+        // The real Core makes the first request to the token's address; the
+        // host refuses it with no network, and sign_in answers that refusal.
+        let refused = Error::Failed(
+            "refused https://opcore.invalid/api/v3/auth/start?: \
+             only hosts under 1password.com are reached"
+                .into(),
+        );
+        let token = crate::core::token_at("opcore.invalid");
+        assert_eq!(Client::sign_in(&token, "v").err(), Some(refused.clone()));
+        let known = Client::sign_in_to(&token, "v", Some("j74qbjhqy3m7n4cwl4due4gcae"));
+        assert_eq!(known.err(), Some(refused));
+        // A malformed token is the Core's answer, read as a failure.
+        assert!(matches!(
+            Client::sign_in("not-a-token", "v").err(),
+            Some(Error::Failed(_))
+        ));
+    }
+
+    #[test]
     fn the_cores_errors_are_read_and_scrubbed() {
         let rate = Failure::Error(r#"{"name":"RateLimitExceeded","message":"try later"}"#.into());
         assert_eq!(failure(rate, &[]), Error::RateLimited("try later".into()));
