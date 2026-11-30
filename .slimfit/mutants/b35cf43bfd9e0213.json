@@ -1,0 +1,41 @@
+{
+  "tree": "8293a102779af620f9e847f36882a3f3062975e7+851126e208ba0a9d",
+  "picker": "codex:01a22bdc-3b49-7841-a8c9-69e6c3d88b4e:default",
+  "author": "claude-code:5879101f-a7af-5333-81d8-3ad33d100f12:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/core.rs:249:5: replace http_request -> Result<i64, Error> with Ok(0)",
+        "why": "The deleted sign-in test asserted that a foreign host caused a trap, and the merged test never reaches the HTTP import.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/core.rs:24:5: replace client_config -> String with \"xyzzy\".into()",
+        "why": "The malformed-token assertion may also pass for invalid configuration JSON because it only checks for an error containing `message`.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/core.rs:230:5: replace now_ms -> i64 with 0",
+        "why": "The removed sign-in case was the only listed test to reach the clock, so a constant epoch timestamp may go unnoticed.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/kernel.rs:49:9: replace Kernel::free with ()",
+        "why": "Only the removed sign-in case reached this cleanup in the listing, so the merged smoke test may miss a guest allocation leak.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "removed_tests": {
+    "rust": [
+      "src/core.rs:327: the_host_answers_every_import_and_the_core_starts",
+      "src/core.rs:344: a_malformed_token_is_refused_at_init_with_no_network",
+      "src/core.rs:351: a_sign_in_outside_1password_com_is_refused_by_the_host"
+    ]
+  },
+  "added_lines": 0
+}
