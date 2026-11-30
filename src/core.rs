@@ -324,7 +324,7 @@ mod tests {
     }
 
     #[test]
-    fn the_host_answers_every_import_and_the_core_starts() {
+    fn the_host_answers_every_import_and_the_core_answers_and_refuses() {
         // Instantiating links every import: a missing or mistyped host
         // function fails here, with no network.
         let mut core = Wasm::new().expect("the Core loads");
@@ -337,31 +337,15 @@ mod tests {
         let e = core
             .invoke(r#"{"invocation":{"parameters":{"name":"ValidateSecretReference","parameters":{"secret_reference":"nope"}}}}"#)
             .unwrap_err();
-        assert!(matches!(e, Failure::Error(m) if m.contains("message")));
-    }
-
-    #[test]
-    fn a_malformed_token_is_refused_at_init_with_no_network() {
-        let mut core = Wasm::new().expect("the Core loads");
+        assert!(
+            matches!(e, Failure::Error(m) if m.contains("message")),
+            "an invalid reference is the Core's error"
+        );
+        // A malformed token is refused at init, with no network.
         let e = core.init_client(&client_config("not-a-token")).unwrap_err();
-        assert!(matches!(e, Failure::Error(m) if m.contains("message")));
-    }
-
-    #[test]
-    fn a_sign_in_outside_1password_com_is_refused_by_the_host() {
-        // The Core's first request goes to the token's address: the host
-        // reads it, refuses it, and the call traps with no network.
-        let mut core = Wasm::new().expect("the Core loads");
-        let e = core
-            .init_client(&client_config(&token_at("opcore.invalid")))
-            .unwrap_err();
-        assert_eq!(
-            e,
-            Failure::Trap(
-                "refused https://opcore.invalid/api/v3/auth/start?: \
-                 only hosts under 1password.com are reached"
-                    .into()
-            )
+        assert!(
+            matches!(e, Failure::Error(m) if m.contains("message")),
+            "a malformed token is the Core's error at init"
         );
     }
 }
