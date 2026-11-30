@@ -637,6 +637,25 @@ fn on_demand_a_copy_synced_a_year_ago_answers_with_no_core_call_and_no_sign_in()
 }
 
 #[test]
+fn open_answers_the_copy_its_token_vault_and_tool_sealed_as_its_syncs_say_with_no_sign_in() {
+    let (stand, path) = (Stand::default(), dir("open").join("copy"));
+    let ids = three(&stand, &path);
+    age(&path, YEAR, None);
+    // On demand, a year-old Copy answers as held: `open` reads the file with
+    // the same seal and keeps the Syncs given, or it would sign in for real.
+    let push = Syncs::OnDemand {
+        push: "sesame sync".into(),
+    };
+    let mut c = Copy::open(&path, TOKEN, "scratch", TOOL, push);
+    let mut t: Vec<String> = c.items().unwrap().iter().map(|i| i.title.clone()).collect();
+    t.sort();
+    assert_eq!(t, ["a", "b", "c"]);
+    assert_eq!(c.find(&ids[1]).unwrap().unwrap().title, "b");
+    assert_eq!(c.find("c").unwrap().unwrap().fields[0].value, "VALUE-C");
+    assert!(c.warning().is_none());
+}
+
+#[test]
 fn on_demand_a_miss_syncs_once_and_finds_an_item_made_elsewhere() {
     let (stand, path) = (Stand::default(), dir("on-demand-miss").join("copy"));
     three(&stand, &path);
