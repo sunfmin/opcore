@@ -131,6 +131,14 @@
       "commits_90d": 18,
       "commits_total": 18,
       "reason": "Deep already: 14 public methods (open/with_core, items, find, pending, others, warning, write_warnings, sync, push, create_all, edit, archive_all, delete_all) hide the sealed file, the sign-in and vault-id session, Life vs on-demand syncing, the pending-write view, staging and the round-by-round replay with its batch calls. No pass-through functions; the one free fn with_vault exists for a borrow split. tests/copy.rs and tests/staged.rs reach only the public API, against the stand-in Core. Its churn is features landing (opcore#5..#33), each in this one module, which is where they belong. The one seam (replay, ~200 lines) shares the Copy's state (held items, tag, session, write_warnings); moving it to its own file would split one concept over two files without narrowing an interface."
+    },
+    {
+      "suite": "rust",
+      "file": "src/pending.rs",
+      "prod_lines": 544,
+      "commits_90d": 16,
+      "commits_total": 16,
+      "reason": "Deep already: Log's seven calls (open, write, read, push, close, new_local, vault_id_of) hide all of factum: the item aggregate and its two commands, the push process, ordered tasks with leases, retry backoff and renewal, the read-model projection, settling ticks, factum-sealed's lock and the file's removal under it. Op/Pending/Stream/Pushed/Folded are the data Copy must see to push; fold is pure and lives with the Op it folds. No pass-through functions. tests/pending.rs and tests/staged.rs reach only opcore's public Copy API, against the stand-in Core. opcore#48 already deepened it (the stream is Log's own); the churn since is features landing here (staging, batched settle), which is where they belong. The one candidate, vault_id_of/stream_of as Reading methods, renames a call and narrows no interface."
     }
   ],
   "kept_spans": [
