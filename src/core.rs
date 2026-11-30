@@ -324,6 +324,21 @@ mod tests {
     }
 
     #[test]
+    fn the_core_is_told_the_unix_time_in_milliseconds() {
+        // Sign-in signs with the time: the server refuses a clock far off.
+        let since_epoch = |t: std::time::SystemTime| {
+            t.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
+        };
+        let before = since_epoch(std::time::SystemTime::now());
+        let told = now_ms();
+        let after = since_epoch(std::time::SystemTime::now());
+        assert!(
+            (before..=after).contains(&told),
+            "{before} <= {told} <= {after}"
+        );
+    }
+
+    #[test]
     fn the_host_answers_every_import_and_the_core_answers_and_refuses() {
         // Instantiating links every import: a missing or mistyped host
         // function fails here, with no network.
