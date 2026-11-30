@@ -1,0 +1,29 @@
+{
+  "tip": "dc9059aacf05a2bf332b5f95c46f872d4fa47a83",
+  "from": "3a9f03783c8aea01a24d0a888338f680e1f7cef4",
+  "pool": 11,
+  "drawn": {
+    "rust": [
+      {
+        "name": "src/copy.rs:461:9: replace Copy<C>::edit -> Result<Item, Error> with Ok(Default::default())",
+        "outcome": "killed"
+      },
+      {
+        "name": "src/copy.rs:556:9: replace Copy<C>::waiting -> Result<bool, Error> with Ok(false)",
+        "outcome": "killed"
+      },
+      {
+        "name": "src/copy.rs:556:9: replace Copy<C>::waiting -> Result<bool, Error> with Ok(true)",
+        "outcome": "killed"
+      },
+      {
+        "name": "src/copy.rs:395:9: replace Copy<C>::staged -> Result<(bool, BTreeSet<String>), Error> with Ok((false, BTreeSet::from_iter([String::new()])))",
+        "outcome": "killed"
+      },
+      {
+        "name": "src/copy.rs:395:9: replace Copy<C>::staged -> Result<(bool, BTreeSet<String>), Error> with Ok((false, BTreeSet::from_iter([\"xyzzy\".into()])))",
+        "outcome": "killed"
+      }
+    ]
+  }
+}
