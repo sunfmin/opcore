@@ -1,0 +1,22 @@
+{
+  "tree": "5e312d118a7d0d124487ad5f70bc563b82c21bbf+d1fba762150c532c",
+  "picker": "codex:01a23100-892a-7e62-af23-cbe45ab9b11f:default",
+  "author": "claude-code:7f637eb8-874b-5c4e-b199-5c61b4c52f76:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/client.rs:203:38: replace match guard !self.found && self.find_vault()? with true in Client<C>::on_vault",
+        "why": "If rediscovery would return the same ID, an extra retry could go unnoticed by tests that assert only the final error.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/client.rs:203:50: replace && with || in Client<C>::on_vault",
+        "why": "A failure on an ID the client already resolved can trigger an extra VaultsList call, which tests checking only the returned error could miss.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "added_lines": 13
+}
