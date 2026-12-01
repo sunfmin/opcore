@@ -177,6 +177,15 @@
       "function": "http_request (closure)",
       "hash": "e31f7379c7a173c8",
       "reason": "opcore#34: an answer's status, headers and body: they come only from Http::send reaching a real *.1password.com over TLS (the host refuses every other URL, ADR 0001), so only a networked test can reach them"
+    },
+    {
+      "suite": "rust",
+      "file": "src/http.rs",
+      "start": 162,
+      "end": 173,
+      "function": "TlsDial::dial",
+      "hash": "fc825230b2c2c201",
+      "reason": "opcore#57: TlsDial::dial is the effect edge every real request takes: DNS, a TCP connect with its timeouts, and a rustls connection named for the host. What it decides shows only against a real *.1password.com over TLS (the host refuses every other URL, ADR 0001); tests go through Dial's scripted stand-in, so a fast test could only run it, not assert it"
     }
   ],
   "measured": {
