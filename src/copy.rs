@@ -1000,14 +1000,12 @@ fn age(secs: u64) -> String {
 /// `f` on the Client, signed in on first need to the vault id the Copy
 /// remembers (`vault_id`), which then names the vault the Client is on. A
 /// sign-in that failed is not tried again: each call answers its error. A
-/// failure of `f` on a remembered id finds the vault again (one
-/// `VaultsList`): an id that changed retries `f` once, an unchanged one
-/// leaves the failure as it was. A rate limit is not a reason to look.
+/// remembered id that went stale is the Client's (`Client::on_vault`).
 /// Free of `Copy` so `f` may borrow the Copy's items while the Client is.
 fn with_vault<C: Core, T>(
     session: &mut Session<C>,
     vault_id: &mut Option<String>,
-    mut f: impl FnMut(&mut Client<C>) -> Result<T, Error>,
+    f: impl FnMut(&mut Client<C>) -> Result<T, Error>,
 ) -> Result<T, Error> {
     if matches!(session, Session::Out(_)) {
         let placeholder = Session::Refused(Error::Failed(String::new()));
@@ -1024,10 +1022,7 @@ fn with_vault<C: Core, T>(
         Session::Refused(e) => return Err(e.clone()),
         Session::Out(_) => unreachable!("signed in above"),
     };
-    let answer = match f(c) {
-        Err(Error::Failed(_)) if !c.found && c.find_vault()? => f(c),
-        answer => answer,
-    };
+    let answer = c.on_vault(f);
     *vault_id = Some(c.vault_id().to_string());
     answer
 }
