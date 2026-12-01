@@ -121,6 +121,12 @@
       "test": "opcore::copy::within_its_life_it_answers_with_no_core_call_and_no_sign_in",
       "hash": "c6dd7c78f4472059",
       "reason": "The canonical Life test: finds by id and title, a value and a miss, all with no call, are asserted nowhere else on that setup"
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::pending::every_file_beside_the_copy_is_the_owners_alone_and_one_left_readable_is_tightened_once_opened",
+      "hash": "e0b0672a93aca966",
+      "reason": "No assertion maps: the rate-limit test checks no file mode. The setups conflict: this test is #[cfg(unix)] and loosens copy.pending to 0644 before reopening, so folding it into the cross-platform rate-limit test would drop that test from Windows or loosen the files its retry reads; merged, a mode failure and a retry failure would share one name."
     }
   ],
   "kept_files": [
