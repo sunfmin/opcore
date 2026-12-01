@@ -104,7 +104,7 @@ pub struct Client<C: Core = Wasm> {
     vault: String,
     vault_id: String,
     /// The id came from this Client's own `VaultsList`, not from its caller.
-    pub(crate) found: bool,
+    found: bool,
     /// Kept only to scrub it from errors.
     token: String,
 }
@@ -119,7 +119,7 @@ impl Client<Wasm> {
     /// As `sign_in`, to the vault whose id the caller remembers (`known`):
     /// then no `VaultsList`: one round trip fewer (ADR 0002). A call to a
     /// stale id fails as the Core fails one to a vault it does not find;
-    /// `Copy` then finds it again.
+    /// `on_vault` then finds it again.
     pub fn sign_in_to(
         token: &str,
         vault: &str,
@@ -191,9 +191,23 @@ impl<C: Core> Client<C> {
         &self.vault_id
     }
 
+    /// `f` on this Client. A failure of `f` on a vault id its caller gave
+    /// (`sign_in_to`'s `known`) finds the vault again (one `VaultsList`):
+    /// an id that changed retries `f` once, an unchanged one leaves the
+    /// failure as it was. A rate limit is not a reason to look.
+    pub(crate) fn on_vault<T>(
+        &mut self,
+        mut f: impl FnMut(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        match f(self) {
+            Err(Error::Failed(_)) if !self.found && self.find_vault()? => f(self),
+            answer => answer,
+        }
+    }
+
     /// Finds the vault's id by its title: one `VaultsList`. Whether the id
     /// changed; `NoVault` when the service account sees no such vault.
-    pub(crate) fn find_vault(&mut self) -> Result<bool, Error> {
+    fn find_vault(&mut self) -> Result<bool, Error> {
         let vaults: Vec<Vault> = self.call("VaultsList", json!({ "params": null }), &[])?;
         let id = vaults
             .into_iter()
