@@ -128,19 +128,6 @@ fn past_its_life_a_sync_lists_once_and_gets_only_what_changed() {
 }
 
 #[test]
-fn a_sync_on_asking_is_one_list_within_its_life_too() {
-    let (stand, path) = (Stand::default(), dir("fresh-flag").join("copy"));
-    three(&stand, &path);
-    let mut c = open(&stand, &path, HOUR);
-    c.sync().unwrap();
-    assert_eq!(stand.budget(), KNOWN_AND_LIST_SPENT);
-    assert_eq!(stand.calls(), KNOWN_AND_LIST);
-    c.sync().unwrap();
-    assert_eq!(stand.budget(), NOTHING);
-    assert_eq!(stand.calls(), ["ItemsList"]);
-}
-
-#[test]
 fn a_write_keeps_what_the_client_answered_and_reads_nothing_back() {
     let (stand, path) = (Stand::default(), dir("writes").join("copy"));
     let ids = three(&stand, &path);
@@ -274,6 +261,10 @@ fn a_sync_keeps_the_untagged_items_it_listed_in_memory_alone() {
     }
     // Nor is it in what the file opens to: the next process holds none.
     assert!(open(&stand, &path, HOUR).others().is_none());
+    // A Sync asked for again within its Life is one list, signed in already.
+    warm.sync().unwrap();
+    assert_eq!(stand.budget(), NOTHING, "a second sync spends nothing");
+    assert_eq!(stand.calls(), ["ItemsList"], "a second sync is one list");
 }
 
 #[test]
@@ -390,18 +381,7 @@ fn a_remembered_vault_gone_from_its_id_is_found_again_once_and_the_call_retried(
 }
 
 #[test]
-fn a_remembered_vault_no_longer_seen_answers_no_vault() {
-    let (stand, path) = (Stand::default(), dir("gone").join("copy"));
-    three(&stand, &path);
-    stand.0.borrow_mut().scratch = None;
-    let mut c = open(&stand, &path, STALE);
-    assert_eq!(c.sync(), Err(opcore::Error::NoVault("scratch".into())));
-    assert_eq!(stand.budget(), Budget::new(1, 0));
-    assert_eq!(stand.calls(), ["init_client", "ItemsList", "VaultsList"]);
-}
-
-#[test]
-fn a_failure_with_the_vault_where_it_was_is_that_failure_not_retried() {
+fn a_failure_with_the_vault_where_it_was_is_that_failure_not_retried_and_one_gone_is_no_vault() {
     let (stand, path) = (Stand::default(), dir("same-id").join("copy"));
     three(&stand, &path);
     let e = json!({"name": "Unknown", "message": "the server is down"});
@@ -420,6 +400,17 @@ fn a_failure_with_the_vault_where_it_was_is_that_failure_not_retried() {
     assert_eq!(c.sync(), Err(opcore::Error::RateLimited("later".into())));
     assert_eq!(stand.budget(), NOTHING);
     assert_eq!(stand.calls(), KNOWN_AND_LIST);
+    // A remembered vault no longer seen at all answers no vault.
+    stand.0.borrow_mut().fail = None;
+    stand.0.borrow_mut().scratch = None;
+    let mut c = open(&stand, &path, STALE);
+    assert_eq!(c.sync(), Err(opcore::Error::NoVault("scratch".into())));
+    assert_eq!(stand.budget(), Budget::new(1, 0), "a gone vault's budget");
+    assert_eq!(
+        stand.calls(),
+        ["init_client", "ItemsList", "VaultsList"],
+        "a gone vault's calls"
+    );
 }
 
 /// The Copy's file at `path` as if it synced `synced` ago and its last Sync
