@@ -2,8 +2,8 @@
   "suites": {
     "rust": {
       "prod_lines": 2844,
-      "test_lines": 3567,
-      "tests": 98,
+      "test_lines": 3558,
+      "tests": 96,
       "failures": 0,
       "test_seconds": 0.002,
       "covered_lines": 1806,
@@ -106,12 +106,6 @@
     },
     {
       "suite": "rust",
-      "test": "opcore::copy::a_failure_with_the_vault_where_it_was_is_that_failure_not_retried",
-      "hash": "546ee90114e2dcf8",
-      "reason": "That a failure with the vault in place, and a rate limit, are answered as such and not retried is asserted nowhere else; the failed-sync test checks the answer from the copy, not the Err"
-    },
-    {
-      "suite": "rust",
       "test": "opcore::copy::on_demand_with_no_copy_file_the_first_read_syncs_once",
       "hash": "72d5086944a8949e",
       "reason": "With no file the first read signs in by VaultsList and gets all; the miss test has a file that knows its vault: setups conflict, and the cold on-demand case is asserted nowhere else"
@@ -197,7 +191,7 @@
   "measured": {
     "rust": {
       "uncovered_lines": 128,
-      "test_seconds": 3.257
+      "test_seconds": 2.859
     }
   }
 }
