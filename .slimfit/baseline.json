@@ -139,6 +139,14 @@
       "commits_90d": 16,
       "commits_total": 16,
       "reason": "Deep already: Log's seven calls (open, write, read, push, close, new_local, vault_id_of) hide all of factum: the item aggregate and its two commands, the push process, ordered tasks with leases, retry backoff and renewal, the read-model projection, settling ticks, factum-sealed's lock and the file's removal under it. Op/Pending/Stream/Pushed/Folded are the data Copy must see to push; fold is pure and lives with the Op it folds. No pass-through functions. tests/pending.rs and tests/staged.rs reach only opcore's public Copy API, against the stand-in Core. opcore#48 already deepened it (the stream is Log's own); the churn since is features landing here (staging, batched settle), which is where they belong. The one candidate, vault_id_of/stream_of as Reading methods, renames a call and narrows no interface."
+    },
+    {
+      "suite": "rust",
+      "file": "src/client.rs",
+      "prod_lines": 429,
+      "commits_90d": 14,
+      "commits_total": 14,
+      "reason": "Already deep: callers learn a few item calls (list, get, get_all, create_all, edit, archive_all, delete_all, plus crate-level *_each/put/on_vault for the Copy's push). Behind them sit chunking per BATCH_MOST, the archived-item ItemsDelete fallback, re-finding a stale vault id, mapping the Core's batch answers, transient classification and secret scrubbing. Tests cross the same interface through a stand-in Core. The 14 commits were features added at this seam (pending writes, batching, kept vault id), not leaks. Splitting Error out would only move lines."
     }
   ],
   "kept_spans": [
