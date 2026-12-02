@@ -235,6 +235,26 @@ fn its_file_is_the_owners_alone() {
     assert_eq!(stand.budget(), NOTHING);
 }
 
+/// A save that cannot rename over its file fails naming the Copy, and
+/// leaves no temporary file beside it.
+#[test]
+fn a_copy_that_cannot_be_saved_fails_naming_it_and_leaves_no_temp_file() {
+    let d = dir("unsaved");
+    let path = d.join("copy");
+    std::fs::create_dir(&path).unwrap();
+    let stand = Stand::default();
+    let err = open(&stand, &path, HOUR).sync().unwrap_err().to_string();
+    assert!(
+        err.starts_with(&format!("the Copy `{}` cannot be saved: ", path.display())),
+        "{err}"
+    );
+    let left: Vec<_> = std::fs::read_dir(&d)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["copy"]);
+}
+
 #[test]
 fn a_sync_keeps_the_untagged_items_it_listed_in_memory_alone() {
     let (stand, d) = (Stand::default(), dir("others"));
