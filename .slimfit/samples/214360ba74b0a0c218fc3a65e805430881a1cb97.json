@@ -1,0 +1,25 @@
+{
+  "tip": "214360ba74b0a0c218fc3a65e805430881a1cb97",
+  "from": "dc9059aacf05a2bf332b5f95c46f872d4fa47a83",
+  "pool": 4,
+  "drawn": {
+    "rust": [
+      {
+        "name": "src/client.rs:203:38: delete ! in Client<C>::on_vault",
+        "outcome": "killed"
+      },
+      {
+        "name": "src/client.rs:202:9: replace Client<C>::on_vault -> Result<T, Error> with Ok(Default::default())",
+        "outcome": "unviable"
+      },
+      {
+        "name": "src/copy.rs:1010:5: replace with_vault -> Result<T, Error> with Ok(Default::default())",
+        "outcome": "unviable"
+      },
+      {
+        "name": "src/client.rs:203:38: replace match guard !self.found && self.find_vault()? with false in Client<C>::on_vault",
+        "outcome": "killed"
+      }
+    ]
+  }
+}
