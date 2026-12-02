@@ -1,0 +1,29 @@
+{
+  "tree": "13e31c2c10e641133af88a5956a86bb4d7f058f1+d1fba762150c532c",
+  "picker": "codex:01a23628-4dd2-7f93-84a0-8d7f6852a0d7:default",
+  "author": "claude-code:26c94b5a-670f-5e15-a872-a1d12c9ef138:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/copy.rs:352:25: replace || with && in Copy<C>::sync",
+        "why": "The merged warm-sync check asserts the call budget and RPC list, so it may miss a sync that still lists items but skips an update when only one condition is true.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/client.rs:549:48: replace >= with < in scrub",
+        "why": "The merged error cases check plain messages, so they may miss an inverted length cutoff when a message contains a value that should be redacted.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "removed_tests": {
+    "rust": [
+      "tests/copy.rs:131: a_sync_on_asking_is_one_list_within_its_life_too",
+      "tests/copy.rs:393: a_remembered_vault_no_longer_seen_answers_no_vault",
+      "tests/copy.rs:404: a_failure_with_the_vault_where_it_was_is_that_failure_not_retried"
+    ]
+  },
+  "added_lines": 0
+}
