@@ -1,95 +1,77 @@
 # opcore's ties to the real thing (`truefit --help`). Promises are decisions, so they live in ADRs; CLAUDE.md holds the repo's invariants.
 [promises]
 sources = ["CLAUDE.md", "docs/adr/*.md"]
+tests = "cargo test --workspace -- --list"
 
 [[promise]]
 name = "no-c"
 says = "No C: every dependency builds with no C compiler on the five targets of `rust-toolchain.toml` (ADR 0001). The gate checks it."
 source = "CLAUDE.md:7"
-check = ["test"]
+check = ["test no_crate_builds_c_for_any_target"]
 
-# Kept by the Budget each test of tests/client.rs, tests/copy.rs and
-# tests/pending.rs asserts (`Stand::budget`), and by tests/budget.rs.
 [[promise]]
 name = "least-budget"
 says = "Spend the least of the service account's budget: never a read where a list or a batch answers the same, never a read back of what was just written (ADR 0001)."
 source = "CLAUDE.md:8"
-check = ["test"]
+check = ["test docs_budget_md_is_what_each_operation_spends, the_account_counts_each_read_and_write_as_measured, get_never_spends_a_read, an_edit_puts_once_on_the_current_version_and_reads_nothing_back, a_write_keeps_what_the_client_answered_and_reads_nothing_back"]
 
-# Kept by tests/client.rs (creating_n_is_one_batch_call..., reading_or_deleting_82...)
-# and the pushes of tests/pending.rs, each asserting its calls and Budget.
 [[promise]]
 name = "batch-calls"
 says = "The least Budget: lists are `ItemsList`, reads `ItemsGetAll`, several creates or removes one batch call, and what a write returns is kept, not read back."
 source = "docs/adr/0001-the-1password-core-in-wasmi.md:27"
-check = ["test"]
+check = ["test creating_n_is_one_batch_call_and_nothing_is_read_back, list_is_one_items_list_and_reading_n_is_one_items_get_all, removing_n_is_one_delete_all_or_an_archive_each, reading_or_deleting_82_is_a_batch_call_of_50_then_one_of_32"]
 
-# Kept by tests/pending.rs (pushing_10_queued_creates..., pushing_60_queued_deletes...,
-# an_items_later_write_waits..., a_batch_the_vault_takes_but_one_of...) and tests/budget.rs.
 [[promise]]
 name = "push-batches-writes"
 says = "**Batched**: a round's creates are one `ItemsCreateAll`, and its deletes one `ItemsDeleteAll` per `BATCH_MOST` ids, each item's outcome read from the batch's answer."
 source = "docs/adr/0004-a-push-batches-each-round.md:16"
-check = ["test"]
+check = ["test the_next_sync_pushes_each_item_in_order_and_reads_nothing_back, a_delete_batch_the_vault_refuses_is_dropped_and_the_next_batch_is_sent, a_batch_the_vault_takes_but_one_of_lands_the_others_and_keeps_that_one_pending, a_batch_item_the_vault_refuses_is_dropped_alone_with_a_warning"]
 
-# Kept by tests/pending.rs (an_items_later_write_waits_for_its_earlier_one...,
-# the_next_sync_pushes_each_item_in_order...).
 [[promise]]
 name = "push-keeps-item-order"
 says = "**Rounds**: each round replays every item's first pending write on the current item, so one item's writes reach the vault in order, each after the one before it; across items no order holds."
 source = "docs/adr/0004-a-push-batches-each-round.md:13"
-check = ["test"]
+check = ["test an_items_later_write_waits_for_its_earlier_one_while_other_items_batch, the_next_sync_pushes_each_item_in_order_and_reads_nothing_back"]
 
 [[promise]]
 name = "http-only-1password"
 says = "The host's `http_request` reaches only `*.1password.com` over HTTPS; any other URL is refused (ADR 0001)."
 source = "CLAUDE.md:9"
-check = ["test"]
+check = ["test only_https_under_1password_com_is_allowed, a_refused_url_is_never_sent"]
 
 [[promise]]
 name = "copy-answers-offline-within-life"
 says = "**Within its Life**, the Copy answers with no network and no sign-in."
 source = "docs/adr/0002-a-sealed-copy-with-a-life.md:10"
-check = ["test"]
+check = ["test within_its_life_it_answers_with_no_core_call_and_no_sign_in, on_demand_a_copy_synced_a_year_ago_answers_with_no_core_call_and_no_sign_in"]
 
 [[promise]]
 name = "copy-sealed"
 says = "**Sealed at rest**: one file, XChaCha20-Poly1305 with a random nonce, its key HKDF-SHA256 of the service account token with the vault's name and the tool's name as context; written beside and renamed over; owner-only."
 source = "docs/adr/0002-a-sealed-copy-with-a-life.md:16"
-check = ["test"]
+check = ["test opens_only_under_the_same_secret_and_context, a_file_sesame_sealed_opens, nothing_is_plain_in_its_directory_after_any_operation, its_file_is_the_owners_alone, a_copy_that_cannot_be_saved_fails_naming_it_and_leaves_no_temp_file"]
 
-# Kept by tests/pending.rs (a_damaged_pending_store_is_an_error_and_is_left_as_it_is).
 [[promise]]
 name = "pending-never-rebuilt"
 says = "The Copy stays droppable; this file never is: one that will not open is an error naming it, never rebuilt over."
 source = "docs/adr/0003-writes-wait-in-a-factum-log.md:10"
-check = ["test"]
+check = ["test a_damaged_pending_store_is_an_error_and_is_left_as_it_is"]
 
-# Kept by tests/pending.rs (a_write_the_vault_cannot_take_is_answered_at_once...,
-# a_not_found_or_permission_refusal_is_not_queued, a_removal_the_vault_refuses_is_not_queued,
-# a_write_by_the_vault_id_of_a_pushed_create_waits_on_that_item) and tests/copy.rs.
 [[promise]]
 name = "write-waits-only-when-unreachable"
 says = "**A write waits** only when the vault cannot be reached (rate limit, network, 1Password unavailable), or behind writes waiting on its item."
 source = "docs/adr/0003-writes-wait-in-a-factum-log.md:12"
-check = ["test"]
+check = ["test a_write_the_vault_cannot_take_is_answered_at_once_and_read_with_its_result, a_not_found_or_permission_refusal_is_not_queued, a_removal_the_vault_refuses_is_not_queued, a_write_by_the_vault_id_of_a_pushed_create_waits_on_that_item"]
 
-# Kept by tests/pending.rs (a_create_whose_answer_was_lost_is_found_by_the_next_sync_not_made_twice,
-# two_processes_syncing_at_once_push_each_operation_once,
-# a_create_a_rate_limit_refused_is_made_even_beside_an_item_of_its_title) and tests/staged.rs
-# (a_folded_create_whose_answer_was_lost_is_found_by_its_edited_title_not_made_twice).
 [[promise]]
 name = "create-at-most-once"
 says = "**A create at most once**: marked attempted before its call; an attempted create is looked for by title and tag in the Sync's items, and taken if there, made again if not."
 source = "docs/adr/0003-writes-wait-in-a-factum-log.md:24"
-check = ["test"]
+check = ["test a_create_whose_answer_was_lost_is_found_by_the_next_sync_not_made_twice, two_processes_syncing_at_once_push_each_operation_once, a_create_a_rate_limit_refused_is_made_even_beside_an_item_of_its_title, a_folded_create_whose_answer_was_lost_is_found_by_its_edited_title_not_made_twice"]
 
-# Kept by tests/staged.rs (on_demand_writes_are_staged_with_no_call_and_pushed_folded_in_one_request,
-# staged_writes_are_sealed_and_survive_a_crash_before_the_push) and tests/copy.rs
-# (on_demand_each_read_names_the_command_that_pushes_what_waits).
 [[promise]]
 name = "on-demand-write-staged"
 says = "Each is a pending write (ADR 0003, sealed, owner-only), answered at once as a read shows it, its write warning saying it is staged and naming the tool's push command."
 source = "docs/adr/0006-on-demand-writes-are-staged-and-pushed-together.md:15"
-check = ["test"]
+check = ["test on_demand_writes_are_staged_with_no_call_and_pushed_folded_in_one_request, staged_writes_are_sealed_and_survive_a_crash_before_the_push, on_demand_each_read_names_the_command_that_pushes_what_waits"]
 why = "one process stages its own write in its own order and answers it; no two things run at once in it, so a test of the staged write and its read keeps it"
