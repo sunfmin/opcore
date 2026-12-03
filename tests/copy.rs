@@ -128,18 +128,23 @@ fn past_its_life_a_sync_lists_once_and_gets_only_what_changed() {
 }
 
 #[test]
-fn a_write_keeps_what_the_client_answered_and_reads_nothing_back() {
-    let (stand, path) = (Stand::default(), dir("writes").join("copy"));
+fn a_write_keeps_what_the_client_answered_reads_nothing_back_and_leaves_nothing_plain() {
+    let (stand, d) = (Stand::default(), dir("writes"));
+    let path = d.join("copy");
     let ids = three(&stand, &path);
+    nothing_plain_in(&d);
     let mut c = open(&stand, &path, HOUR);
     let edited = c.edit(&ids[0], &template("a2", "VALUE-A2")).unwrap();
+    nothing_plain_in(&d);
     assert_eq!(stand.budget(), Budget::new(3, 1));
     assert_eq!(stand.calls(), ["init_client", "ItemsGetAll", "ItemsPut"]);
     let kept = c.find(&ids[0]).unwrap().unwrap();
     assert_eq!((kept.title.as_str(), kept.version), ("a2", edited.version));
     assert_eq!(kept.fields[0].value, "VALUE-A2");
     c.delete_all(&[&ids[1]]).unwrap();
+    nothing_plain_in(&d);
     c.archive_all(&[&ids[2]]).unwrap();
+    nothing_plain_in(&d);
     assert_eq!(stand.budget(), Budget::new(3, 2));
     assert_eq!(stand.calls(), ["ItemsDeleteAll", "ItemsArchive"]);
     assert_eq!(titles(&mut c), ["a2"]);
@@ -154,28 +159,15 @@ fn a_write_keeps_what_the_client_answered_and_reads_nothing_back() {
     assert_eq!(titles(&mut next), Vec::<String>::new());
     assert_eq!(stand.budget(), NOTHING);
     assert_eq!(stand.calls(), Vec::<String>::new());
-}
-
-#[test]
-fn nothing_is_plain_in_its_directory_after_any_operation() {
-    let (stand, d) = (Stand::default(), dir("sealed"));
-    let path = d.join("copy");
-    let ids = three(&stand, &path);
+    // A Sync's file is sealed too.
+    open(&stand, &path, STALE).items().unwrap();
     nothing_plain_in(&d);
-    let mut c = open(&stand, &path, STALE);
-    c.items().unwrap();
-    nothing_plain_in(&d);
-    c.edit(&ids[0], &template("a", "VALUE-A2")).unwrap();
-    nothing_plain_in(&d);
-    c.delete_all(&[&ids[1]]).unwrap();
-    nothing_plain_in(&d);
+    assert_eq!(stand.budget(), KNOWN_AND_LIST_SPENT);
     assert_eq!(
         std::fs::read_dir(&d).unwrap().count(),
         1,
         "no temporary file is left"
     );
-    // The Sync's list, the edit's get and Put, the delete.
-    assert_eq!(stand.budget(), Budget::new(4, 2));
 }
 
 #[test]
@@ -504,7 +496,7 @@ fn failures() -> [Failure; 3] {
 }
 
 #[test]
-fn past_its_life_a_failed_sync_answers_from_the_copy_with_a_warning() {
+fn past_its_life_a_failed_sync_answers_from_the_copy_with_a_warning_and_a_life_later_syncs_again() {
     for Failure {
         name,
         set: fail,
@@ -539,27 +531,17 @@ fn past_its_life_a_failed_sync_answers_from_the_copy_with_a_warning() {
         assert_eq!(stand.budget(), NOTHING, "{name}");
         assert_eq!(stand.calls(), Vec::<String>::new(), "{name}");
         nothing_plain_in(path.parent().unwrap());
+        // A Life after the failure, the next read syncs again, and a Sync
+        // that succeeds forgets the failure.
+        age(&path, 3 * HOUR, Some(2 * HOUR));
+        let mut c = open(&stand, &path, HOUR);
+        assert_eq!(titles(&mut c), ["a", "b", "c"], "{name}");
+        assert_eq!(stand.budget(), KNOWN_AND_LIST_SPENT, "{name}");
+        assert_eq!(stand.calls(), KNOWN_AND_LIST, "{name}");
+        assert!(c.warning().is_none(), "{name}");
+        let failed = held(&path).get("failed").cloned();
+        assert!(failed.is_none_or(|f| f.is_null()), "{name}");
     }
-}
-
-#[test]
-fn a_life_after_a_failed_sync_the_next_read_syncs_again() {
-    let (stand, path) = (Stand::default(), dir("stale-retry").join("copy"));
-    three(&stand, &path);
-    age(&path, 3 * HOUR, None);
-    (failures()[1].set)(&stand);
-    let mut c = open(&stand, &path, HOUR);
-    assert_eq!(titles(&mut c), ["a", "b", "c"]);
-    assert_eq!(stand.budget(), NOTHING);
-    assert_eq!(stand.calls(), KNOWN_AND_LIST);
-    age(&path, 3 * HOUR, Some(2 * HOUR));
-    let mut c = open(&stand, &path, HOUR);
-    assert_eq!(titles(&mut c), ["a", "b", "c"]);
-    assert_eq!(stand.budget(), KNOWN_AND_LIST_SPENT);
-    assert_eq!(stand.calls(), KNOWN_AND_LIST);
-    assert!(c.warning().is_none());
-    // A Sync that succeeds forgets the failure.
-    assert!(held(&path).get("failed").is_none_or(|f| f.is_null()));
 }
 
 /// A write the vault could not take waits (ADR 0003, `tests/pending.rs`); a refused
