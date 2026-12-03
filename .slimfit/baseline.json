@@ -196,6 +196,14 @@
       "reason": "opcore#57: TlsDial::dial is the effect edge every real request takes: DNS, a TCP connect with its timeouts, and a rustls connection named for the host. What it decides shows only against a real *.1password.com over TLS (the host refuses every other URL, ADR 0001); tests go through Dial's scripted stand-in, so a fast test could only run it, not assert it"
     }
   ],
+  "kept_levels": [
+    {
+      "suite": "rust",
+      "metric": "test_seconds",
+      "level": 3.176,
+      "reason": "The rise from 0.73s (27 tests) to ~3s (97 tests) came with opcore#11-#19: the Copy remembering the vault id, the factum pending log, batched pushes counted by the Budget, staged on-demand writes; each test costs ~0.03s CPU on average, the slowest (0.34s, docs/budget.md's scenarios; 0.28s, three sign-ins on the real wasm Core) run the real Core, and halving the top five would still leave ~2.3s, past the 60% noise of the old level. Redundant-test tasks (opcore#35, #45, #52, #58, #64) already trimmed it from 4.65s."
+    }
+  ],
   "measured": {
     "rust": {
       "uncovered_lines": 122,
