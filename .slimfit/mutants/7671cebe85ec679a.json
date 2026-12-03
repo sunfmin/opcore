@@ -1,0 +1,42 @@
+{
+  "tree": "9f4da80351086cb5cf72e286eb84be63315cadf8+d1fba762150c532c",
+  "picker": "codex:01a23d76-0c46-7db1-b58d-6a8e46ea7a32:default",
+  "author": "claude-code:f053013d-2580-559a-9562-8cf27159fb1c:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/copy.rs:352:25: replace || with && in Copy<C>::sync",
+        "why": "The merged sealing test syncs after the vault is emptied, so it may miss a change to which listed items need fetching.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/copy.rs:313:76: replace < with <= in Copy<C>::within_life",
+        "why": "The merged retry test uses ages comfortably beyond one Life, leaving behavior at the exact cutoff unchecked.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/copy.rs:718:53: replace == with != in lookup",
+        "why": "The merged write test looks up the edited item by its exact ID and may bypass the fallback comparison.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/client.rs:488:9: replace <impl Drop for Client<C>>::drop with ()",
+        "why": "The baseline now exempts the real Core's release path, and the merged tests assert request spend and Copy contents without checking whether the client is released.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "removed_tests": {
+    "rust": [
+      "tests/copy.rs:131: a_write_keeps_what_the_client_answered_and_reads_nothing_back",
+      "tests/copy.rs:160: nothing_is_plain_in_its_directory_after_any_operation",
+      "tests/copy.rs:507: past_its_life_a_failed_sync_answers_from_the_copy_with_a_warning",
+      "tests/copy.rs:546: a_life_after_a_failed_sync_the_next_read_syncs_again"
+    ]
+  },
+  "added_lines": 0
+}
