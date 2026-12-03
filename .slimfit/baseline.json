@@ -194,6 +194,15 @@
       "function": "TlsDial::dial",
       "hash": "fc825230b2c2c201",
       "reason": "opcore#57: TlsDial::dial is the effect edge every real request takes: DNS, a TCP connect with its timeouts, and a rustls connection named for the host. What it decides shows only against a real *.1password.com over TLS (the host refuses every other URL, ADR 0001); tests go through Dial's scripted stand-in, so a fast test could only run it, not assert it"
+    },
+    {
+      "suite": "rust",
+      "file": "src/core.rs",
+      "start": 132,
+      "end": 139,
+      "function": "Wasm::release_client",
+      "hash": "1bc90890d0ff4792",
+      "reason": "Wasm::release_client frees a signed-in client in the real Core (called from Client's Drop); a client exists only after a sign-in over the network, and releasing an unknown id has no observable effect, so a fast test could only run it, not assert it. oob runs only when the real Core hands the host a bad offset, which no fast input makes it do."
     }
   ],
   "measured": {
