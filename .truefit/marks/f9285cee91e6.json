@@ -1,0 +1,5 @@
+{
+  "mark": "promise",
+  "sentence": "No C: every dependency builds with no C compiler on the five targets of `rust-toolchain.toml` (ADR 0001). The gate checks it.",
+  "source": "CLAUDE.md:7"
+}

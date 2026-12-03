@@ -1,0 +1,5 @@
+{
+  "mark": "promise",
+  "sentence": "**A write waits** only when the vault cannot be reached (rate limit, network, 1Password unavailable), or behind writes waiting on its item.",
+  "source": "docs/adr/0003-writes-wait-in-a-factum-log.md:12"
+}

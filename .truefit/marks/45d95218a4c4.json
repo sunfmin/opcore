@@ -1,0 +1,5 @@
+{
+  "mark": "not",
+  "sentence": "The account's daily requests ran out on 2026-11-27: every process that reaches 1Password spends one, and with a Life every read past it reached 1Password (ADR 0002, `docs/budget.md`).",
+  "source": "docs/adr/0005-the-copy-syncs-on-demand.md:7"
+}

@@ -1,0 +1,5 @@
+{
+  "mark": "promise",
+  "sentence": "A listing is `ItemsList`; reading items is `ItemsGetAll`, never one `ItemsGet` per item; creating or removing several items is one batch call; what a write returns is kept, not read back.",
+  "source": "docs/adr/0001-the-1password-core-in-wasmi.md:47"
+}

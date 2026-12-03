@@ -1,0 +1,5 @@
+{
+  "mark": "promise",
+  "sentence": "The host's `http_request` reaches only `*.1password.com` over HTTPS; any other URL is refused (ADR 0001).",
+  "source": "CLAUDE.md:9"
+}

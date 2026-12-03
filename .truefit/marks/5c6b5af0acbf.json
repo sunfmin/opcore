@@ -1,0 +1,5 @@
+{
+  "mark": "promise",
+  "sentence": "**Pushed** by each Sync that reaches the vault, after its list, in rounds: each round replays every item's first pending write on the current item, so one item's writes reach the vault in order, each after the one before it; across items no order holds.",
+  "source": "docs/adr/0003-writes-wait-in-a-factum-log.md:20"
+}

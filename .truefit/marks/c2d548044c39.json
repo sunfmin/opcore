@@ -1,0 +1,5 @@
+{
+  "mark": "promise",
+  "sentence": "**Sealed at rest**: one file, XChaCha20-Poly1305 with a random nonce, its key HKDF-SHA256 of the service account token with the vault's name and the tool's name as context; written beside and renamed over; owner-only.",
+  "source": "docs/adr/0002-a-sealed-copy-with-a-life.md:16"
+}

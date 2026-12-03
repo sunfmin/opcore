@@ -92,4 +92,5 @@ name = "on-demand-write-staged"
 says = "Each is a pending write (ADR 0003, sealed, owner-only), answered at once as a read shows it, its write warning saying it is staged and naming the tool's push command."
 source = "docs/adr/0006-on-demand-writes-are-staged-and-pushed-together.md:15"
 check = ["test"]
-why = "one process stages its own write in its own order and answers it; no two things run at once in it, so a test of the staged write and its read keeps it"
+why = "no order can break it: each staged write reaches no network and is one factum-sealed transaction under the exclusive lock on the pending file, synced before the lock is let go; a push removes an emptied file under that lock only if unchanged, and a handle whose file went finds it at its next lock (never writes an unlinked file); the answer and warning are the staging process's own, made after its write"
+why_forever = true
