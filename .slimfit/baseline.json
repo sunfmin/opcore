@@ -2,8 +2,8 @@
   "suites": {
     "rust": {
       "prod_lines": 2844,
-      "test_lines": 3575,
-      "tests": 97,
+      "test_lines": 3558,
+      "tests": 95,
       "failures": 0,
       "test_seconds": 0.002,
       "covered_lines": 1812,
@@ -73,12 +73,6 @@
       "test": "opcore::copy::on_demand_a_miss_syncs_once_and_finds_an_item_made_elsewhere",
       "hash": "27bbd5e93c0a26fd",
       "reason": "budget.md's miss row maps only the first process's calls and spend; the found value, the second miss making no call and the next process's one Sync map nowhere"
-    },
-    {
-      "suite": "rust",
-      "test": "opcore::copy::nothing_is_plain_in_its_directory_after_any_operation",
-      "hash": "ad3f5c41b6c9bba7",
-      "reason": "The ADR 0002 invariant after each operation and no temporary file left are asserted nowhere else; budget.md only sums the spend"
     },
     {
       "suite": "rust",
@@ -199,7 +193,7 @@
   "measured": {
     "rust": {
       "uncovered_lines": 122,
-      "test_seconds": 3.176
+      "test_seconds": 3.379
     }
   }
 }
