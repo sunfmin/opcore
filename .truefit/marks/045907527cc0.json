@@ -1,0 +1,5 @@
+{
+  "mark": "promise",
+  "sentence": "Each is a pending write (ADR 0003, sealed, owner-only), answered at once as a read shows it, its write warning saying it is staged and naming the tool's push command.",
+  "source": "docs/adr/0006-on-demand-writes-are-staged-and-pushed-together.md:15"
+}

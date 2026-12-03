@@ -1,0 +1,6 @@
+{
+  "kind": "model-owed",
+  "mark": "not",
+  "summary": "1 promises of what runs at once or out of order are held by cheaper checks, and the repo has no model: on-demand-write-staged",
+  "why": "each staged write (create_all, edit, archive_all, delete_all on demand) reaches no network and is one factum-sealed transaction under the exclusive OS lock on the pending file's .lock; it is synced before the lock is released, so two processes staging at once take turns and neither is lost, and a crash leaves the write whole or absent (staged_writes_are_sealed_and_survive_a_crash_before_the_push); a push that removes an emptied file (Log::close) does it under the same lock, and only if the bytes are unchanged since it read them empty; a handle whose file was removed or replaced finds that at its next lock (at_path) and errors or reopens, never writing to an unlinked file; the answer and warning are computed in the staging process after its write, so no order of other processes changes them"
+}

@@ -1,0 +1,6 @@
+{
+  "mark": "not",
+  "sentence": "**Counted**: the stand-in Core sums what each call spends, by ADR 0001's table (`tests/stand/mod.rs`, which `tests/budget.rs` checks against it); every test of the Client, the Copy and the pending writes asserts it, and `tests/budget.rs` writes each operation's to `docs/budget.md`, failing when the file is stale.",
+  "source": "docs/adr/0004-a-push-batches-each-round.md:27",
+  "why": "says how the tests count the Budget, not what the system keeps; least-budget and push-batches-writes are the promises"
+}

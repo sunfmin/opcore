@@ -1,0 +1,5 @@
+{
+  "mark": "not",
+  "sentence": "Batch limits, measured 2026-11-27 on `sesame-scratch`: `ItemsGetAll` and `ItemsDeleteAll` take at most 50 ids and refuse more whole, before any network call (\"you can only retrieve up to 50 items at once\"), spending nothing.",
+  "source": "docs/adr/0001-the-1password-core-in-wasmi.md:24"
+}

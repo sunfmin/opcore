@@ -1,0 +1,5 @@
+{
+  "mark": "promise",
+  "sentence": "**A create at most once**: marked attempted before its call; an attempted create is looked for by title and tag in the Sync's items, and taken if there, made again if not.",
+  "source": "docs/adr/0003-writes-wait-in-a-factum-log.md:24"
+}

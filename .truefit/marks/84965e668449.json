@@ -1,0 +1,6 @@
+{
+  "mark": "not",
+  "sentence": "Sync on every command: always current, but a sign-in and a list each time (about 4.2 s per command, ADR 0001).",
+  "source": "docs/adr/0002-a-sealed-copy-with-a-life.md:27",
+  "why": "a rejected option, not a promise"
+}

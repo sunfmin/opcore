@@ -1,0 +1,6 @@
+{
+  "mark": "not",
+  "sentence": "**The host's `http_request` reaches only `https://*.1password.com`.**",
+  "source": "docs/adr/0001-the-1password-core-in-wasmi.md:51",
+  "why": "the same promise as CLAUDE.md:9 (http-only-1password), registered there"
+}

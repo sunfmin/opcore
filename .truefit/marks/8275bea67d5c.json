@@ -1,0 +1,5 @@
+{
+  "mark": "not",
+  "sentence": "A failed Sync failing the read again: `within_life` returns the Sync's error.",
+  "source": "docs/adr/0002-a-sealed-copy-with-a-life.md:53"
+}

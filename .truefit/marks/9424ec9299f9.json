@@ -1,0 +1,5 @@
+{
+  "mark": "not",
+  "sentence": "The account's 1000 requests a day count every read and every write the token spends, not one per sign-in.",
+  "source": "docs/adr/0007-the-account-counts-each-read-and-write.md:24"
+}
