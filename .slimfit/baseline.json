@@ -147,6 +147,14 @@
       "commits_90d": 14,
       "commits_total": 14,
       "reason": "Already deep: callers learn a few item calls (list, get, get_all, create_all, edit, archive_all, delete_all, plus crate-level *_each/put/on_vault for the Copy's push). Behind them sit chunking per BATCH_MOST, the archived-item ItemsDelete fallback, re-finding a stale vault id, mapping the Core's batch answers, transient classification and secret scrubbing. Tests cross the same interface through a stand-in Core. The 14 commits were features added at this seam (pending writes, batching, kept vault id), not leaks. Splitting Error out would only move lines."
+    },
+    {
+      "suite": "rust",
+      "file": "src/core.rs",
+      "prod_lines": 234,
+      "commits_90d": 8,
+      "commits_total": 8,
+      "reason": "Already deep: the three-method Core seam (init_client, invoke, release_client over JSON text) hides wasmi, the 16 extism kernel imports and 1Password's four, the HTTP allowlist to *.1password.com and the kernel's output and error read-back; its 90-day churn is mostly tests and mutant records (opcore#34, #44, #52, #55), not interface change. Moving client_config and invocation into the trait would put JSON parsing in every test fake and deepen nothing."
     }
   ],
   "kept_spans": [
