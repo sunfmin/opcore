@@ -1,12 +1,12 @@
 {
   "suites": {
     "rust": {
-      "prod_lines": 2844,
-      "test_lines": 3558,
-      "tests": 95,
+      "prod_lines": 2861,
+      "test_lines": 3606,
+      "tests": 96,
       "failures": 0,
       "test_seconds": 0.002,
-      "covered_lines": 1812,
+      "covered_lines": 1825,
       "uncovered_lines": 0
     }
   },
@@ -17,6 +17,13 @@
       "from": 0.0,
       "to": 2.0,
       "reason": "opcore#20: the two survivors of Log::push's lease renewal (> RENEW as == or <) change nothing a fast test sees: renewal is due only after 100 s of push rounds, and a heartbeat is a local factum write no Core call nor Copy answer shows"
+    },
+    {
+      "suite": "rust",
+      "metric": "survived_mutants",
+      "from": 0.0,
+      "to": 2.0,
+      "reason": "Both picks flip renewed.elapsed() > RENEW in Log::rounds, the lease renewal of a Push whose rounds run past RENEW (100 s; lease 300 s). '==' never renews and only loses the lease after 300 s; '<' renews every round, which changes only local factum heartbeats, never a vault call. A test that tells either apart must run a Push past 100 s, which is no fast test; a shorter one needs the clock or RENEW injected into Log, an interface change outside this mutants issue."
     }
   ],
   "kept": [
@@ -207,6 +214,14 @@
       "reason": "Wasm::release_client frees a signed-in client in the real Core (called from Client's Drop); a client exists only after a sign-in over the network, and releasing an unknown id has no observable effect, so a fast test could only run it, not assert it. oob runs only when the real Core hands the host a bad offset, which no fast input makes it do."
     }
   ],
+  "kept_mutants": [
+    {
+      "suite": "rust",
+      "mutant": "src/pending.rs: replace > with >= in Log::rounds",
+      "hash": "702e1ea44a7412d7",
+      "reason": "renewed.elapsed() is an Instant difference in nanoseconds against RENEW, exactly 100 s; no run lands on exactly that nanosecond, so no input tells > from >="
+    }
+  ],
   "kept_levels": [
     {
       "suite": "rust",
@@ -217,8 +232,8 @@
   ],
   "measured": {
     "rust": {
-      "uncovered_lines": 122,
-      "test_seconds": 3.162
+      "uncovered_lines": 124,
+      "test_seconds": 3.326
     }
   }
 }
