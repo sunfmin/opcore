@@ -551,7 +551,8 @@ impl Log {
     /// order. A stream's next operation is in a later round, once its
     /// earlier one landed or was refused: one item's operations reach the
     /// vault in order, and no order holds across items. A stream whose
-    /// operation `Waits` stops: its task is tried again on factum's backoff.
+    /// operation `Waits` stops: it is not sent again in this Push, and its
+    /// task is tried again on factum's backoff, by a later Sync.
     ///
     /// With `whole` (staged writes, ADR 0006), `push` is given each stream's
     /// pending operations all at once, to fold into one (`fold`); what it
@@ -560,7 +561,26 @@ impl Log {
     pub(crate) fn push(
         &self,
         whole: bool,
+        push: impl FnMut(&[(&Stream, &[Pending])]) -> Vec<Pushed>,
+    ) -> Result<(), Error> {
+        let mut waited = Vec::new();
+        let pushed = self.rounds(whole, push, &mut waited);
+        // A stream that waited is let go only now, as its backoff starts
+        // when it is: let go sooner, it could be due, claimed and sent again
+        // before this Push ends, however slow the machine.
+        let released = waited
+            .into_iter()
+            .try_for_each(|(task, why)| self.finish(&task, Some(why)));
+        pushed.and(released).and_then(|()| self.settle())
+    }
+
+    /// `push`'s rounds, until no task is due; each task whose stream waits
+    /// is kept, still held, in `waited` with why.
+    fn rounds(
+        &self,
+        whole: bool,
         mut push: impl FnMut(&[(&Stream, &[Pending])]) -> Vec<Pushed>,
+        waited: &mut Vec<(ClaimedTask, String)>,
     ) -> Result<(), Error> {
         self.settle()?;
         loop {
@@ -611,7 +631,7 @@ impl Log {
                 held = Vec::new();
                 for ((task, stream, s, taken), answer) in round.into_iter().zip(answers) {
                     if let Pushed::Waits(why) = answer {
-                        self.finish(&task, Some(why))?;
+                        waited.push((task, why));
                         continue;
                     }
                     for (i, p) in s.pending[..taken].iter().enumerate() {
@@ -632,7 +652,11 @@ impl Log {
                     held.push((task, stream));
                 }
                 if renewed.elapsed() > RENEW {
-                    for (task, _) in &held {
+                    for task in held
+                        .iter()
+                        .map(|(t, _)| t)
+                        .chain(waited.iter().map(|(t, _)| t))
+                    {
                         self.run(self.engine.heartbeat(task, LEASE_MS))?;
                     }
                     renewed = std::time::Instant::now();

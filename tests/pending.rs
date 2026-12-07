@@ -929,3 +929,56 @@ fn a_pending_delete_waits_unsent_once_an_edit_of_its_round_could_not_reach_the_v
     );
     assert!(next.write_warnings().is_empty());
 }
+
+#[test]
+fn an_item_whose_push_waits_is_not_sent_again_in_the_same_sync_however_long_it_runs() {
+    let (stand, path) = (Stand::default(), dir("waits-once").join("copy"));
+    let ids = three(&stand, &path);
+    let mut c = open(&stand, &path, HOUR);
+    // Two edits each of a and b: each item's second waits a round on its first.
+    for (id, t) in ids.iter().zip(["a", "b"]) {
+        rate(&stand);
+        for v in ["2", "3"] {
+            c.edit(id, &template(t, &format!("VALUE-{t}{v}"), "VALUE-G"))
+                .unwrap();
+        }
+    }
+    // The second Put cannot be taken; the round after it outlasts that
+    // item's backoff, as a slow machine's would.
+    let mut puts = 0;
+    stand.0.borrow_mut().hook = Some(Box::new(move |m| {
+        puts += usize::from(m == "ItemsPut");
+        if m == "ItemsPut" && puts == 3 {
+            std::thread::sleep(BACKOFF);
+        }
+        let e = json!({"name": "RateLimitExceeded", "message": "100 of 100 writes this hour"});
+        (m == "ItemsPut" && puts == 2).then(|| e.to_string())
+    }));
+    stand.calls();
+    let mut next = open(&stand, &path, STALE);
+    next.items().unwrap();
+    assert_eq!(stand.budget(), Budget::new(5, 2));
+    assert_eq!(
+        stand.calls(),
+        [
+            "init_client",
+            "ItemsList",
+            "ItemsPut",
+            "ItemsPut",
+            "ItemsPut"
+        ],
+        "the item that waited is not sent again"
+    );
+    assert_eq!(next.pending().unwrap().len(), 2);
+
+    std::thread::sleep(BACKOFF);
+    let mut later = open(&stand, &path, STALE);
+    later.items().unwrap();
+    assert_eq!(
+        stand.calls(),
+        ["init_client", "ItemsList", "ItemsPut", "ItemsPut"]
+    );
+    assert!(later.pending().unwrap().is_empty());
+    assert_eq!(in_vault(&stand, &ids[0], 0), "VALUE-a3");
+    assert_eq!(in_vault(&stand, &ids[1], 0), "VALUE-b3");
+}
