@@ -270,21 +270,52 @@ fn the_next_sync_pushes_each_item_in_order_and_reads_nothing_back() {
     assert_eq!(titles(&mut again), ["a", "c", "d"]);
     assert_eq!(stand.budget(), SIGN_IN_AND_LIST);
     assert_eq!(stand.calls(), ["init_client", "ItemsList"]);
+
+    // A write by the vault's id of the pushed create waits on that item.
+    rate(&stand);
+    let edited = next
+        .edit(&made.id, &template("d", "VALUE-D3", "VALUE-DG"))
+        .unwrap();
+    assert_eq!(edited.id, made.id, "an edit by the vault's id");
+    let d = next.find("d").unwrap().unwrap();
+    assert_eq!(
+        (d.id.as_str(), d.fields[0].value.as_str()),
+        (made.id.as_str(), "VALUE-D3"),
+        "read after an edit by the vault's id"
+    );
+    assert_eq!(
+        stand.budget(),
+        Budget::new(2, 1),
+        "the edit by the vault's id is pushed by one Put"
+    );
 }
 
 #[test]
-fn a_push_cut_off_by_a_rate_limit_leaves_the_rest_pending_and_retries_them() {
+fn a_push_cut_off_by_a_rate_limit_sends_what_waits_once_however_long_it_runs_and_retries_it_later()
+{
     let (stand, path) = (Stand::default(), dir("cut").join("copy"));
     let ids = three(&stand, &path);
     let mut c = open(&stand, &path, HOUR);
-    for (id, t) in ids.iter().zip(["a", "b", "c"]) {
+    // Two edits each of a and b: each item's second waits a round on its first.
+    for (id, t, values) in [
+        (&ids[0], "a", &["2", "3"][..]),
+        (&ids[1], "b", &["2", "3"]),
+        (&ids[2], "c", &["2"]),
+    ] {
         rate(&stand);
-        c.edit(id, &template(t, &format!("VALUE-{t}2"), "VALUE-G"))
-            .unwrap();
+        for v in values {
+            c.edit(id, &template(t, &format!("VALUE-{t}{v}"), "VALUE-G"))
+                .unwrap();
+        }
     }
+    // The second Put, b's, cannot be taken; the round after it outlasts b's
+    // backoff, as a slow machine's would.
     let mut puts = 0;
     stand.0.borrow_mut().hook = Some(Box::new(move |m| {
         puts += usize::from(m == "ItemsPut");
+        if m == "ItemsPut" && puts == 3 {
+            std::thread::sleep(BACKOFF);
+        }
         let e = json!({"name": "RateLimitExceeded", "message": "100 of 100 writes this hour"});
         (m == "ItemsPut" && puts == 2).then(|| e.to_string())
     }));
@@ -293,26 +324,44 @@ fn a_push_cut_off_by_a_rate_limit_leaves_the_rest_pending_and_retries_them() {
     next.items().unwrap();
     assert_eq!(
         stand.budget(),
-        Budget::new(3, 1),
+        Budget::new(5, 2),
         "the refused Put spent nothing"
     );
     assert_eq!(
-        stand.calls(),
-        ["init_client", "ItemsList", "ItemsPut", "ItemsPut"]
+        in_vault(&stand, &ids[2], 0),
+        "VALUE-C",
+        "the rest of the round is not sent"
     );
-    assert_eq!(next.pending().unwrap().len(), 2);
-    assert_eq!(in_vault(&stand, &ids[0], 0), "VALUE-a2");
+    assert_eq!(in_vault(&stand, &ids[0], 0), "VALUE-a3");
+    assert_eq!(
+        stand.calls(),
+        [
+            "init_client",
+            "ItemsList",
+            "ItemsPut",
+            "ItemsPut",
+            "ItemsPut"
+        ],
+        "the item that waited is not sent again"
+    );
+    assert_eq!(next.pending().unwrap().len(), 3, "b's two edits and c's");
 
     std::thread::sleep(BACKOFF);
     let mut later = open(&stand, &path, STALE);
     later.items().unwrap();
-    assert_eq!(stand.budget(), Budget::new(5, 2));
+    assert_eq!(stand.budget(), Budget::new(7, 3));
     assert_eq!(
         stand.calls(),
-        ["init_client", "ItemsList", "ItemsPut", "ItemsPut"]
+        [
+            "init_client",
+            "ItemsList",
+            "ItemsPut",
+            "ItemsPut",
+            "ItemsPut"
+        ]
     );
     assert!(later.pending().unwrap().is_empty());
-    assert_eq!(in_vault(&stand, &ids[1], 0), "VALUE-b2");
+    assert_eq!(in_vault(&stand, &ids[1], 0), "VALUE-b3");
     assert_eq!(in_vault(&stand, &ids[2], 0), "VALUE-c2");
 }
 
@@ -555,30 +604,6 @@ fn a_pending_removal_of_an_item_another_host_removed_is_done_with_no_warning() {
         "{:?}",
         next.write_warnings()
     );
-}
-
-#[test]
-fn a_write_by_the_vault_id_of_a_pushed_create_waits_on_that_item() {
-    let (stand, path) = (Stand::default(), dir("by-vault-id").join("copy"));
-    three(&stand, &path);
-    let mut c = open(&stand, &path, HOUR);
-    rate(&stand);
-    c.create_all(&[template("d", "VALUE-D", "VALUE-DG")])
-        .unwrap();
-    let mut next = open(&stand, &path, STALE);
-    let made = next.find("d").unwrap().unwrap().id.clone();
-    assert!(!made.starts_with("local-"));
-    rate(&stand);
-    let edited = next
-        .edit(&made, &template("d", "VALUE-D2", "VALUE-DG"))
-        .unwrap();
-    assert_eq!(edited.id, made);
-    let d = next.find("d").unwrap().unwrap();
-    assert_eq!(
-        (d.id.as_str(), d.fields[0].value.as_str()),
-        (made.as_str(), "VALUE-D2")
-    );
-    assert_eq!(stand.budget(), Budget::new(4, 2));
 }
 
 /// A Copy in `d` holding a, b and c, with an edit of a waiting: its path, and the ids.
@@ -928,57 +953,4 @@ fn a_pending_delete_waits_unsent_once_an_edit_of_its_round_could_not_reach_the_v
         [("a".into(), "edit"), ("b".into(), "delete")]
     );
     assert!(next.write_warnings().is_empty());
-}
-
-#[test]
-fn an_item_whose_push_waits_is_not_sent_again_in_the_same_sync_however_long_it_runs() {
-    let (stand, path) = (Stand::default(), dir("waits-once").join("copy"));
-    let ids = three(&stand, &path);
-    let mut c = open(&stand, &path, HOUR);
-    // Two edits each of a and b: each item's second waits a round on its first.
-    for (id, t) in ids.iter().zip(["a", "b"]) {
-        rate(&stand);
-        for v in ["2", "3"] {
-            c.edit(id, &template(t, &format!("VALUE-{t}{v}"), "VALUE-G"))
-                .unwrap();
-        }
-    }
-    // The second Put cannot be taken; the round after it outlasts that
-    // item's backoff, as a slow machine's would.
-    let mut puts = 0;
-    stand.0.borrow_mut().hook = Some(Box::new(move |m| {
-        puts += usize::from(m == "ItemsPut");
-        if m == "ItemsPut" && puts == 3 {
-            std::thread::sleep(BACKOFF);
-        }
-        let e = json!({"name": "RateLimitExceeded", "message": "100 of 100 writes this hour"});
-        (m == "ItemsPut" && puts == 2).then(|| e.to_string())
-    }));
-    stand.calls();
-    let mut next = open(&stand, &path, STALE);
-    next.items().unwrap();
-    assert_eq!(stand.budget(), Budget::new(5, 2));
-    assert_eq!(
-        stand.calls(),
-        [
-            "init_client",
-            "ItemsList",
-            "ItemsPut",
-            "ItemsPut",
-            "ItemsPut"
-        ],
-        "the item that waited is not sent again"
-    );
-    assert_eq!(next.pending().unwrap().len(), 2);
-
-    std::thread::sleep(BACKOFF);
-    let mut later = open(&stand, &path, STALE);
-    later.items().unwrap();
-    assert_eq!(
-        stand.calls(),
-        ["init_client", "ItemsList", "ItemsPut", "ItemsPut"]
-    );
-    assert!(later.pending().unwrap().is_empty());
-    assert_eq!(in_vault(&stand, &ids[0], 0), "VALUE-a3");
-    assert_eq!(in_vault(&stand, &ids[1], 0), "VALUE-b3");
 }
