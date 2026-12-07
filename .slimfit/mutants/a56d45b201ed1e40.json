@@ -1,0 +1,22 @@
+{
+  "tree": "e977ced9480601e3f3d9253d95cd485bcaa54a49+d1fba762150c532c",
+  "picker": "codex:01a24f0e-2189-7ce1-889f-f473b2306309:default",
+  "author": "claude-code:41b87fa9-f899-5307-b339-edf145669b6e:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/pending.rs:654:38: replace > with == in Log::rounds",
+        "why": "The new test outlasts retry backoff and may still pass if lease renewal is skipped after elapsed time crosses RENEW.",
+        "outcome": "survived",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/pending.rs:654:38: replace > with < in Log::rounds",
+        "why": "The assertions count vault calls and check pending edits, so premature heartbeats during fast rounds could go unnoticed.",
+        "outcome": "survived",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 19
+}

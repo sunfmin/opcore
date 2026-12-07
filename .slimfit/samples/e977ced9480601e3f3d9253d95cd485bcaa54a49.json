@@ -1,0 +1,21 @@
+{
+  "tip": "e977ced9480601e3f3d9253d95cd485bcaa54a49",
+  "from": "3aa2e24f4b0bbee4897eb0b1fb0676d65c504365",
+  "pool": 3,
+  "drawn": {
+    "rust": [
+      {
+        "name": "src/pending.rs:585:9: replace Log::rounds -> Result<(), Error> with Ok(())",
+        "outcome": "killed"
+      },
+      {
+        "name": "src/pending.rs:654:38: replace > with >= in Log::rounds",
+        "outcome": "survived"
+      },
+      {
+        "name": "src/pending.rs:566:9: replace Log::push -> Result<(), Error> with Ok(())",
+        "outcome": "killed"
+      }
+    ]
+  }
+}
