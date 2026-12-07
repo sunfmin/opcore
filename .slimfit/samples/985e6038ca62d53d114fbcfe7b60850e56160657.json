@@ -1,0 +1,29 @@
+{
+  "tip": "985e6038ca62d53d114fbcfe7b60850e56160657",
+  "from": "bc50e51da09152702c7245e4c14e8a065f47edea",
+  "pool": 5,
+  "drawn": {
+    "rust": [
+      {
+        "name": "src/pending.rs:654:38: replace > with < in Log::rounds",
+        "outcome": "killed"
+      },
+      {
+        "name": "src/pending.rs:419:9: replace Log::with_clock -> Result<Log, Error> with Ok(Default::default())",
+        "outcome": "unviable"
+      },
+      {
+        "name": "src/pending.rs:414:9: replace Log::open -> Result<Log, Error> with Ok(Default::default())",
+        "outcome": "unviable"
+      },
+      {
+        "name": "src/pending.rs:585:9: replace Log::rounds -> Result<(), Error> with Ok(())",
+        "outcome": "killed"
+      },
+      {
+        "name": "src/pending.rs:654:38: replace > with == in Log::rounds",
+        "outcome": "killed"
+      }
+    ]
+  }
+}

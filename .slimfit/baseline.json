@@ -2,11 +2,11 @@
   "suites": {
     "rust": {
       "prod_lines": 2859,
-      "test_lines": 3652,
-      "tests": 97,
+      "test_lines": 3632,
+      "tests": 95,
       "failures": 0,
       "test_seconds": 0.002,
-      "covered_lines": 1828,
+      "covered_lines": 1843,
       "uncovered_lines": 0
     }
   },
@@ -24,6 +24,13 @@
       "from": 0.0,
       "to": 2.0,
       "reason": "Both picks flip renewed.elapsed() > RENEW in Log::rounds, the lease renewal of a Push whose rounds run past RENEW (100 s; lease 300 s). '==' never renews and only loses the lease after 300 s; '<' renews every round, which changes only local factum heartbeats, never a vault call. A test that tells either apart must run a Push past 100 s, which is no fast test; a shorter one needs the clock or RENEW injected into Log, an interface change outside this mutants issue."
+    },
+    {
+      "suite": "rust",
+      "metric": "survived_mutants",
+      "from": 0.0,
+      "to": 1.0,
+      "reason": "Log::rounds renewing its leases at RENEW_MS instead of just past it (> as >=) differs only when a round ends on that exact millisecond, where it renews one round sooner, which is as right: a test that told them apart would have to assert that another process may take a stream a push still holds"
     }
   ],
   "kept": [
@@ -232,8 +239,8 @@
   ],
   "measured": {
     "rust": {
-      "uncovered_lines": 119,
-      "test_seconds": 3.288
+      "uncovered_lines": 104,
+      "test_seconds": 2.902
     }
   }
 }
