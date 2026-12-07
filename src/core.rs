@@ -356,6 +356,16 @@ mod tests {
             matches!(e, Failure::Error(m) if m.contains("message")),
             "an invalid reference is the Core's error"
         );
+        // The Core draws each letter of a password from the host's random
+        // bytes, loaded from the kernel one by one: were they not the random
+        // ones, every letter would be the same.
+        let out = core
+            .invoke(r#"{"invocation":{"parameters":{"name":"GeneratePassword","parameters":{"recipe":{"type":"Random","parameters":{"includeDigits":false,"includeSymbols":false,"length":20}}}}}}"#)
+            .expect("a password");
+        let out: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let password = out["password"].as_str().unwrap();
+        assert_eq!(password.len(), 20);
+        assert_ne!(password, password[..1].repeat(20));
         // A malformed token is refused at init, with no network.
         let e = core.init_client(&client_config("not-a-token")).unwrap_err();
         assert!(
