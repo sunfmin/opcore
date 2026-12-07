@@ -61,7 +61,7 @@ check = ["test a_damaged_pending_store_is_an_error_and_is_left_as_it_is"]
 name = "write-waits-only-when-unreachable"
 says = "**A write waits** only when the vault cannot be reached (rate limit, network, 1Password unavailable), or behind writes waiting on its item."
 source = "docs/adr/0003-writes-wait-in-a-factum-log.md:12"
-check = ["test a_write_the_vault_cannot_take_is_answered_at_once_and_read_with_its_result, a_not_found_or_permission_refusal_is_not_queued, a_removal_the_vault_refuses_is_not_queued, a_write_by_the_vault_id_of_a_pushed_create_waits_on_that_item"]
+check = ["test a_write_the_vault_cannot_take_is_answered_at_once_and_read_with_its_result, a_not_found_or_permission_refusal_is_not_queued, a_removal_the_vault_refuses_is_not_queued, the_next_sync_pushes_each_item_in_order_and_reads_nothing_back"]
 
 [[promise]]
 name = "create-at-most-once"
