@@ -19,9 +19,9 @@ use crate::client::Error;
 use crate::item::ItemParams;
 use crate::private;
 use factum::{
-    Aggregate, By, ClaimedTask, Command, Decision, Engine, Event, Instant, Model, Next, Process,
-    Progress, Projection, Rejection, RetryPolicy, RowOp, StreamId, SystemClock, Table, TaskType,
-    Uuid, Value,
+    Aggregate, By, ClaimedTask, Clock, Command, Decision, Engine, Event, Instant, Model, Next,
+    Process, Progress, Projection, Rejection, RetryPolicy, RowOp, StreamId, SystemClock, Table,
+    TaskType, Uuid, Value,
 };
 use factum_sealed::SealedStore;
 use serde::{Deserialize, Serialize};
@@ -38,7 +38,7 @@ const LOCAL: &str = "local-";
 /// How long a push holds its task before another process may take it over.
 const LEASE_MS: i64 = 300_000;
 /// How long a push goes on before it renews the leases it holds.
-const RENEW: std::time::Duration = std::time::Duration::from_secs(100);
+const RENEW_MS: i64 = 100_000;
 /// How factum-sealed refuses a key that did not seal its file.
 const WRONG_KEY: &str = "the key does not open this file";
 /// The streams of vault ids: `UUIDv5(NAMESPACE, id)`.
@@ -411,6 +411,11 @@ impl Log {
     /// token sealed is `Error::OtherToken`; one that will not open otherwise
     /// (damage, a newer format) is an error naming it. Either is left as it is.
     pub(crate) fn open(path: &Path, key: [u8; 32]) -> Result<Log, Error> {
+        Log::with_clock(path, key, Arc::new(SystemClock))
+    }
+
+    /// `open`, its leases and backoffs timed by `clock`.
+    fn with_clock(path: &Path, key: [u8; 32], clock: Arc<dyn Clock>) -> Result<Log, Error> {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(|e| fail(path, e))?;
         }
@@ -436,12 +441,7 @@ impl Log {
             })
             .projection(Reads);
         let holder = format!("opcore-{}", Uuid::now_v7());
-        let engine = Engine::new(
-            Arc::new(store),
-            Arc::new(model),
-            Arc::new(SystemClock),
-            &holder,
-        );
+        let engine = Engine::new(Arc::new(store), Arc::new(model), clock, &holder);
         Ok(Log {
             path: path.to_path_buf(),
             engine,
@@ -594,7 +594,7 @@ impl Log {
             if held.is_empty() {
                 return Ok(());
             }
-            let mut renewed = std::time::Instant::now();
+            let mut renewed = self.engine.now();
             while !held.is_empty() {
                 let mut round = Vec::new();
                 for (task, stream) in held {
@@ -651,7 +651,7 @@ impl Log {
                     }
                     held.push((task, stream));
                 }
-                if renewed.elapsed() > RENEW {
+                if self.engine.now() > renewed.plus(RENEW_MS) {
                     for task in held
                         .iter()
                         .map(|(t, _)| t)
@@ -659,7 +659,7 @@ impl Log {
                     {
                         self.run(self.engine.heartbeat(task, LEASE_MS))?;
                     }
-                    renewed = std::time::Instant::now();
+                    renewed = self.engine.now();
                 }
             }
             // A stream's next task is claimable now its first is finished.
@@ -715,4 +715,55 @@ impl Log {
 
 fn fail(path: &Path, e: impl std::fmt::Display) -> Error {
     Error::Failed(format!("the pending writes `{}`: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use factum::ManualClock;
+
+    #[test]
+    fn a_push_longer_than_its_leases_keeps_every_stream_it_holds_from_another_process() {
+        let dir = std::env::temp_dir().join(format!("opcore-{}", Uuid::now_v7()));
+        let clock = Arc::new(ManualClock::new(Instant(0)));
+        let open = || Log::with_clock(&dir.join("log"), [7; 32], clock.clone()).unwrap();
+        let (first, second) = (open(), open());
+        let write = |id: &str| (id.to_string(), Op::Archive { base_version: 1 });
+        first
+            .write(["a", "a", "b"].map(write), &BTreeMap::new())
+            .unwrap();
+
+        // Each round takes two thirds of a lease: the second ends past the
+        // leases the first began with. b waits from the first round on.
+        let mut rounds = Vec::new();
+        first
+            .push(false, |round| {
+                clock.advance(LEASE_MS / 3 * 2);
+                second
+                    .push(false, |taken| {
+                        panic!("another process took {} streams", taken.len())
+                    })
+                    .unwrap();
+                let ids: Vec<_> = round.iter().map(|(_, ops)| ops[0].id.clone()).collect();
+                let answers = ids.iter().map(|id| match id.as_str() {
+                    "a" => Pushed::Done(None),
+                    _ => Pushed::Waits("no network".into()),
+                });
+                let answers = answers.collect();
+                rounds.push(ids);
+                answers
+            })
+            .unwrap();
+        rounds[0].sort();
+        assert_eq!(rounds, [vec!["a", "b"], vec!["a"]]);
+        let left: Vec<_> = first
+            .read()
+            .unwrap()
+            .ops
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(left, ["b"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
