@@ -219,6 +219,15 @@
       "function": "Wasm::release_client",
       "hash": "1bc90890d0ff4792",
       "reason": "Wasm::release_client frees a signed-in client in the real Core (called from Client's Drop); a client exists only after a sign-in over the network, and releasing an unknown id has no observable effect, so a fast test could only run it, not assert it. oob runs only when the real Core hands the host a bad offset, which no fast input makes it do."
+    },
+    {
+      "suite": "rust",
+      "file": "src/core.rs",
+      "start": 165,
+      "end": 170,
+      "function": "linker (closure)",
+      "hash": "df8d20c5fd56fdbb",
+      "reason": "The Core's load_u64 import: the Core calls it only to read an HTTP answer from 1Password, and the host's Http dials TLS to *.1password.com only; no fast test reaches it, so a test could only run it against the real server."
     }
   ],
   "kept_mutants": [
