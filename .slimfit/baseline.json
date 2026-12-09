@@ -141,6 +141,18 @@
       "test": "opcore::change::tests::a_change_overwrites_what_another_host_changed_too_and_names_it",
       "hash": "389734057f0877b7",
       "reason": "It asserts the conflicts named (notes, B, A) and that a replay overwrites nothing, on a current where the other host changed the same parts; a_change_keeps_another_hosts_change_to_any_other_part changes only other parts, so its setup conflicts and it asserts neither."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::client::a_delete_all_refused_for_another_reason_is_not_retried_one_by_one",
+      "hash": "cf7e1c6d3fd3ccb2",
+      "reason": "It asserts that an ItemsDeleteAll refused for a reason other than an archived item is answered as is, with no ItemsDelete each; removing_n_is_one_delete_all_or_an_archive_each only reaches the archived-item retry, and folding the refusal into it would hide which behaviour failed."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::client::an_edit_puts_once_on_the_current_version_and_reads_nothing_back",
+      "hash": "e3d032847d3e033f",
+      "reason": "It asserts Client::edit's calls (one ItemsGetAll, one ItemsPut), its budget and the edited item's title, version and value; docs_budget_md_is_what_each_operation_spends checks only the totals of Copy's scenarios against docs/budget.md, none of these."
     }
   ],
   "kept_files": [
