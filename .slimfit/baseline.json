@@ -153,6 +153,18 @@
       "test": "opcore::client::an_edit_puts_once_on_the_current_version_and_reads_nothing_back",
       "hash": "e3d032847d3e033f",
       "reason": "It asserts Client::edit's calls (one ItemsGetAll, one ItemsPut), its budget and the edited item's title, version and value; docs_budget_md_is_what_each_operation_spends checks only the totals of Copy's scenarios against docs/budget.md, none of these."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::kernel::tests::output_is_the_span_the_core_set",
+      "hash": "dd88840cbcdc0f0b",
+      "reason": "It asserts the Kernel's output with no span set is empty and with one set is exactly its bytes; the Core test asserts only what the real Core answers, which cannot tell a span the Core never set from an empty one, nor say the Kernel failed."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::kernel::tests::input_is_read_by_byte_and_by_word",
+      "hash": "5136fe91102f249e",
+      "reason": "It asserts input bytes and words exactly, the last word zero-padded and a byte past the input refused; the Core test reads its input only through the real Core, which never asks past it, so none of these is asserted there."
     }
   ],
   "kept_files": [
