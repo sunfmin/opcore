@@ -83,7 +83,8 @@ pub struct Vault {
     pub fail_sign_in: Option<String>,
     /// Archived items: out of every listing and read, refused by `ItemsDeleteAll`.
     pub archived: Vec<String>,
-    /// `ItemsCreateAll` answers one response fewer than it was given.
+    /// `ItemsCreateAll` and `ItemsGetAll` answer one response fewer than
+    /// they were given.
     pub short: bool,
     /// The ids of each `ItemsGetAll`, in order.
     pub got: Vec<Vec<String>>,
@@ -256,13 +257,16 @@ impl Core for Stand {
                 if ids.len() > BATCH_MOST {
                     return Err(Stand::too_many("retrieve"));
                 }
-                let each: Vec<Value> = ids
+                let mut each: Vec<Value> = ids
                     .iter()
                     .map(|id| match Stand::item(&v, id) {
                         Some(i) => json!({"content": i}),
                         None => json!({"error": {"type": "itemNotFound"}}),
                     })
                     .collect();
+                if v.short {
+                    each.pop();
+                }
                 v.got.push(ids);
                 json!({"individualResponses": each})
             }

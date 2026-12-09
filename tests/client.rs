@@ -216,6 +216,20 @@ fn a_batch_answering_fewer_items_than_asked_is_a_failure() {
         .unwrap_err();
     assert!(e.to_string().contains("created 1 of 2 items"), "{e}");
     assert_eq!(stand.budget(), Budget::new(1, 1), "the call made its items");
+    let ids: Vec<String> = stand
+        .0
+        .borrow()
+        .items
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().into())
+        .collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    assert_eq!(
+        c.get_all(&ids),
+        Err(Error::OutOfDate(
+            "ItemsGetAll answered 1 items for 2 ids".into()
+        ))
+    );
 }
 
 #[test]
