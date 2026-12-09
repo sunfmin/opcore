@@ -171,6 +171,12 @@
       "test": "opcore::client::tests::ids_are_26_lowercase_letters_and_digits",
       "hash": "9d00e0ab9c1d9c8a",
       "reason": "It pins an id's shape: a 1Password id of letters and digits is one, and the same 26 characters uppercased are not; get_never_spends_a_read gets only an all-digit stand-in id and short titles, so neither the letters nor the uppercase boundary is asserted there."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::core::tests::the_core_is_told_the_unix_time_in_milliseconds",
+      "hash": "748de794c562a5ef",
+      "reason": "It asserts now_ms is the Unix time in milliseconds, between two reads of the clock; a_sign_in_runs_on_the_embedded_core_and_answers_its_refusal only runs it on the way to a refused URL and asserts the refusal, so a wrong unit or epoch would pass there (the server would refuse the signature only on a real sign-in)."
     }
   ],
   "kept_files": [
