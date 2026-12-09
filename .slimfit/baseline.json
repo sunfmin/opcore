@@ -165,6 +165,12 @@
       "test": "opcore::kernel::tests::input_is_read_by_byte_and_by_word",
       "hash": "5136fe91102f249e",
       "reason": "It asserts input bytes and words exactly, the last word zero-padded and a byte past the input refused; the Core test reads its input only through the real Core, which never asks past it, so none of these is asserted there."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::client::tests::ids_are_26_lowercase_letters_and_digits",
+      "hash": "9d00e0ab9c1d9c8a",
+      "reason": "It pins an id's shape: a 1Password id of letters and digits is one, and the same 26 characters uppercased are not; get_never_spends_a_read gets only an all-digit stand-in id and short titles, so neither the letters nor the uppercase boundary is asserted there."
     }
   ],
   "kept_files": [
