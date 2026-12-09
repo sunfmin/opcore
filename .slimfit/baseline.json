@@ -129,6 +129,18 @@
       "test": "opcore::pending::every_file_beside_the_copy_is_the_owners_alone_and_one_left_readable_is_tightened_once_opened",
       "hash": "e0b0672a93aca966",
       "reason": "No assertion maps: the rate-limit test checks no file mode. The setups conflict: this test is #[cfg(unix)] and loosens copy.pending to 0644 before reopening, so folding it into the cross-platform rate-limit test would drop that test from Windows or loosen the files its retry reads; merged, a mode failure and a retry failure would share one name."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::change::tests::an_unchanged_template_is_no_change",
+      "hash": "458035185c706fa9",
+      "reason": "It asserts that a template equal to its base is the empty Change; no other test asserts an empty Change, and folding it into a test of another host's change would hide which behaviour failed."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::change::tests::a_change_overwrites_what_another_host_changed_too_and_names_it",
+      "hash": "389734057f0877b7",
+      "reason": "It asserts the conflicts named (notes, B, A) and that a replay overwrites nothing, on a current where the other host changed the same parts; a_change_keeps_another_hosts_change_to_any_other_part changes only other parts, so its setup conflicts and it asserts neither."
     }
   ],
   "kept_files": [
