@@ -251,5 +251,17 @@ mod tests {
         assert!(!d.contains("SECRET"), "{d}");
         assert!(d.contains(&item.id) && d.contains(&item.title), "{d}");
         assert!(d.contains(&format!("version: {}", item.version)), "{d}");
+        let params = ItemParams {
+            title: "TITLE".into(),
+            notes: "NOTES-SECRET".into(),
+            fields: item.fields.clone(),
+            ..Default::default()
+        };
+        let d = format!("{params:?}");
+        assert!(!d.contains("SECRET"), "{d}");
+        assert!(
+            d.contains("TITLE") && d.contains(&item.fields[0].title),
+            "{d}"
+        );
     }
 }
