@@ -21,8 +21,8 @@ chacha20poly1305 = "0.11.0"
 hkdf = "0.13.0"
 sha2 = "0.11.1"
 # Pending writes (ADR 0003): factum's engine on its sealed file store, pure Rust; pollster drives its futures.
-factum = { git = "https://github.com/sunfmin/factum", rev = "f9109e49795fcb42e8d436bd472090a4cdbed6f8" }
-factum-sealed = { git = "https://github.com/sunfmin/factum", rev = "f9109e49795fcb42e8d436bd472090a4cdbed6f8" }
+factum = { git = "https://github.com/sunfmin/factum", rev = "d231a496e888fd229541e9ef60bc7f5aa955a993" }
+factum-sealed = { git = "https://github.com/sunfmin/factum", rev = "d231a496e888fd229541e9ef60bc7f5aa955a993" }
 pollster = "0.4"
 
 [target.'cfg(windows)'.dependencies]
