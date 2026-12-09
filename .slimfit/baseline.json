@@ -228,6 +228,15 @@
       "function": "linker (closure)",
       "hash": "df8d20c5fd56fdbb",
       "reason": "The Core's load_u64 import: the Core calls it only to read an HTTP answer from 1Password, and the host's Http dials TLS to *.1password.com only; no fast test reaches it, so a test could only run it against the real server."
+    },
+    {
+      "suite": "rust",
+      "file": "src/core.rs",
+      "start": 206,
+      "end": 209,
+      "function": "linker (closure)",
+      "hash": "271ee66433881465",
+      "reason": "The Core's http_headers import: the Core asks for an answer's headers only after http_request got one from a real *.1password.com over TLS (the host refuses every other URL, ADR 0001); no fast test reaches it, so a test could only run it against the real server."
     }
   ],
   "kept_mutants": [
