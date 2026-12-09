@@ -305,18 +305,24 @@ mod tests {
         assert!(e.starts_with("refused http://my.1password.com/"), "{e}");
     }
 
-    /// Each dial answers the next script, then the end of the connection.
-    struct Script(std::cell::RefCell<Vec<&'static str>>);
+    /// Each dial answers the next script, then the end of the connection;
+    /// what every connection is sent is kept, in order.
+    struct Script(std::cell::RefCell<Vec<&'static str>>, Sent);
+
+    type Sent = std::rc::Rc<std::cell::RefCell<Vec<u8>>>;
 
     impl Dial for Script {
         type Conn = Answers;
         fn dial(&self, _: &Key) -> std::io::Result<Answers> {
-            Ok(Answers(self.0.borrow_mut().remove(0).as_bytes()))
+            Ok(Answers(
+                self.0.borrow_mut().remove(0).as_bytes(),
+                self.1.clone(),
+            ))
         }
     }
 
-    /// Reads its answer; takes whatever is written.
-    struct Answers(&'static [u8]);
+    /// Reads its answer; keeps whatever is written.
+    struct Answers(&'static [u8], Sent);
 
     impl Read for Answers {
         fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
@@ -326,6 +332,7 @@ mod tests {
 
     impl Write for Answers {
         fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.1.borrow_mut().extend_from_slice(b);
             Ok(b.len())
         }
         fn flush(&mut self) -> std::io::Result<()> {
@@ -335,7 +342,7 @@ mod tests {
 
     fn scripted(answers: &[&'static str]) -> Http<Script> {
         Http {
-            dial: Script(std::cell::RefCell::new(answers.to_vec())),
+            dial: Script(std::cell::RefCell::new(answers.to_vec()), Sent::default()),
             open: HashMap::new(),
         }
     }
@@ -359,6 +366,27 @@ mod tests {
         let e = http.send("POST", URL, &h, b"x").err().unwrap();
         assert!(e.starts_with("POST https://my.1password.com/: "), "{e}");
         assert_eq!(http.dial.0.borrow().len(), 1);
+    }
+
+    #[test]
+    fn headers_are_sent_lowercased_without_the_ones_the_host_sets() {
+        // Host, length and connection are the host's to set: a caller's
+        // would contradict them.
+        let mut http = scripted(&[OK]);
+        let h: Headers = [
+            ("Content-Type", "application/json"),
+            ("Host", "evil.com"),
+            ("Content-Length", "99"),
+            ("CONNECTION", "close"),
+        ]
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .into();
+        http.send("POST", URL, &h, b"{}").unwrap();
+        assert_eq!(
+            String::from_utf8(http.dial.1.take()).unwrap(),
+            "POST / HTTP/1.1\r\nHost: my.1password.com\r\n\
+             content-type: application/json\r\ncontent-length: 2\r\n\r\n{}"
+        );
     }
 
     fn answer(raw: &str) -> (Response, bool) {

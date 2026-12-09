@@ -129,6 +129,54 @@
       "test": "opcore::pending::every_file_beside_the_copy_is_the_owners_alone_and_one_left_readable_is_tightened_once_opened",
       "hash": "e0b0672a93aca966",
       "reason": "No assertion maps: the rate-limit test checks no file mode. The setups conflict: this test is #[cfg(unix)] and loosens copy.pending to 0644 before reopening, so folding it into the cross-platform rate-limit test would drop that test from Windows or loosen the files its retry reads; merged, a mode failure and a retry failure would share one name."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::change::tests::an_unchanged_template_is_no_change",
+      "hash": "458035185c706fa9",
+      "reason": "It asserts that a template equal to its base is the empty Change; no other test asserts an empty Change, and folding it into a test of another host's change would hide which behaviour failed."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::change::tests::a_change_overwrites_what_another_host_changed_too_and_names_it",
+      "hash": "389734057f0877b7",
+      "reason": "It asserts the conflicts named (notes, B, A) and that a replay overwrites nothing, on a current where the other host changed the same parts; a_change_keeps_another_hosts_change_to_any_other_part changes only other parts, so its setup conflicts and it asserts neither."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::client::a_delete_all_refused_for_another_reason_is_not_retried_one_by_one",
+      "hash": "cf7e1c6d3fd3ccb2",
+      "reason": "It asserts that an ItemsDeleteAll refused for a reason other than an archived item is answered as is, with no ItemsDelete each; removing_n_is_one_delete_all_or_an_archive_each only reaches the archived-item retry, and folding the refusal into it would hide which behaviour failed."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::client::an_edit_puts_once_on_the_current_version_and_reads_nothing_back",
+      "hash": "e3d032847d3e033f",
+      "reason": "It asserts Client::edit's calls (one ItemsGetAll, one ItemsPut), its budget and the edited item's title, version and value; docs_budget_md_is_what_each_operation_spends checks only the totals of Copy's scenarios against docs/budget.md, none of these."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::kernel::tests::output_is_the_span_the_core_set",
+      "hash": "dd88840cbcdc0f0b",
+      "reason": "It asserts the Kernel's output with no span set is empty and with one set is exactly its bytes; the Core test asserts only what the real Core answers, which cannot tell a span the Core never set from an empty one, nor say the Kernel failed."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::kernel::tests::input_is_read_by_byte_and_by_word",
+      "hash": "5136fe91102f249e",
+      "reason": "It asserts input bytes and words exactly, the last word zero-padded and a byte past the input refused; the Core test reads its input only through the real Core, which never asks past it, so none of these is asserted there."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::client::tests::ids_are_26_lowercase_letters_and_digits",
+      "hash": "9d00e0ab9c1d9c8a",
+      "reason": "It pins an id's shape: a 1Password id of letters and digits is one, and the same 26 characters uppercased are not; get_never_spends_a_read gets only an all-digit stand-in id and short titles, so neither the letters nor the uppercase boundary is asserted there."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::core::tests::the_core_is_told_the_unix_time_in_milliseconds",
+      "hash": "748de794c562a5ef",
+      "reason": "It asserts now_ms is the Unix time in milliseconds, between two reads of the clock; a_sign_in_runs_on_the_embedded_core_and_answers_its_refusal only runs it on the way to a refused URL and asserts the refusal, so a wrong unit or epoch would pass there (the server would refuse the signature only on a real sign-in)."
     }
   ],
   "kept_files": [
@@ -219,6 +267,24 @@
       "function": "Wasm::release_client",
       "hash": "1bc90890d0ff4792",
       "reason": "Wasm::release_client frees a signed-in client in the real Core (called from Client's Drop); a client exists only after a sign-in over the network, and releasing an unknown id has no observable effect, so a fast test could only run it, not assert it. oob runs only when the real Core hands the host a bad offset, which no fast input makes it do."
+    },
+    {
+      "suite": "rust",
+      "file": "src/core.rs",
+      "start": 165,
+      "end": 170,
+      "function": "linker (closure)",
+      "hash": "df8d20c5fd56fdbb",
+      "reason": "The Core's load_u64 import: the Core calls it only to read an HTTP answer from 1Password, and the host's Http dials TLS to *.1password.com only; no fast test reaches it, so a test could only run it against the real server."
+    },
+    {
+      "suite": "rust",
+      "file": "src/core.rs",
+      "start": 206,
+      "end": 209,
+      "function": "linker (closure)",
+      "hash": "271ee66433881465",
+      "reason": "The Core's http_headers import: the Core asks for an answer's headers only after http_request got one from a real *.1password.com over TLS (the host refuses every other URL, ADR 0001); no fast test reaches it, so a test could only run it against the real server."
     }
   ],
   "kept_mutants": [
