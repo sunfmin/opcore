@@ -183,6 +183,12 @@
       "test": "opcore::http::tests::headers_are_sent_lowercased_without_the_ones_the_host_sets",
       "hash": "0b44863650a65fb4",
       "reason": "Its assertion, the request head as sent (header names lowercased, host, length and connection set by the host alone), maps to none in only_a_kept_connection_closed_unanswered_is_dialed_again, which never checks what is written. Folding it there puts it on a test that sends over two connections, so the bytes sent would hold both exchanges and a failure would not say which behaviour broke; 6 ms saved."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::sealed::tests::a_file_sesame_sealed_opens",
+      "hash": "0e1dd0ef9360dcff",
+      "reason": "It opens a fixture sesame's own code sealed (55d7766) to its known text: the only check that the key derivation and format still match sesame's. opens_only_under_the_same_secret_and_context round-trips this code's own seal, so it passes when both sides change together; merging would hide whether compatibility or sealing broke."
     }
   ],
   "kept_files": [
