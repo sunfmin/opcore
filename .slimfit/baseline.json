@@ -285,6 +285,15 @@
       "function": "linker (closure)",
       "hash": "271ee66433881465",
       "reason": "The Core's http_headers import: the Core asks for an answer's headers only after http_request got one from a real *.1password.com over TLS (the host refuses every other URL, ADR 0001); no fast test reaches it, so a test could only run it against the real server."
+    },
+    {
+      "suite": "rust",
+      "file": "src/copy.rs",
+      "start": 653,
+      "end": 654,
+      "function": "Copy::push_writes (closure)",
+      "hash": "68b7ab4499b04a62",
+      "reason": "The push's error is kept and returned. On a damaged file close fails the same way, so the outcome does not change; the one case where it does (a lease another process took over mid-push) needs a real-clock wait of LEASE_MS (5 min) through Copy, which uses SystemClock. pending::tests covers that case at the Log level."
     }
   ],
   "kept_mutants": [
