@@ -132,6 +132,25 @@ fn get_never_spends_a_read() {
 }
 
 #[test]
+fn a_query_shaped_as_an_id_that_names_no_item_is_a_title() {
+    let (mut c, stand) = signed_in();
+    let title = "zzzzzzzzzzzzzzzzzzzzzzzzzz";
+    let id = c.create_all(&[template(title, "v")]).unwrap().remove(0).id;
+    stand.calls();
+    assert_eq!(c.get(title).unwrap().id, id);
+    assert_eq!(stand.calls(), ["ItemsGetAll", "ItemsList", "ItemsGetAll"]);
+
+    // Any other failure of the read by id is the answer: no title is looked for.
+    stand.0.borrow_mut().fail =
+        Some(json!({"name": "RateLimitExceeded", "message": "rate limit exceeded"}).to_string());
+    assert_eq!(
+        c.get(title),
+        Err(Error::RateLimited("rate limit exceeded".into()))
+    );
+    assert_eq!(stand.calls(), ["ItemsGetAll"]);
+}
+
+#[test]
 fn an_edit_puts_once_on_the_current_version_and_reads_nothing_back() {
     let (mut c, stand) = signed_in();
     let id = c.create_all(&[template("a", "va")]).unwrap().remove(0).id;
