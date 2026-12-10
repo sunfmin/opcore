@@ -223,6 +223,14 @@
       "commits_90d": 8,
       "commits_total": 8,
       "reason": "Already deep: the three-method Core seam (init_client, invoke, release_client over JSON text) hides wasmi, the 16 extism kernel imports and 1Password's four, the HTTP allowlist to *.1password.com and the kernel's output and error read-back; its 90-day churn is mostly tests and mutant records (opcore#34, #44, #52, #55), not interface change. Moving client_config and invocation into the trait would put JSON parsing in every test fake and deepen nothing."
+    },
+    {
+      "suite": "rust",
+      "file": "src/http.rs",
+      "prod_lines": 229,
+      "commits_90d": 5,
+      "commits_total": 5,
+      "reason": "Already deep: a small interface (allowed, Http::send, the Dial seam) hides HTTP/1.1 framing (length, chunked, to-the-end), kept-alive connection reuse with one redial of a stale one, and the *.1password.com allowlist (ADR 0001). No pass-through layers; its tests go through send with a scripted Dial and through read_response, never past them. Churn is fixes inside that one concept, not a spread interface."
     }
   ],
   "kept_spans": [
