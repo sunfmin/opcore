@@ -766,4 +766,51 @@ mod tests {
         assert_eq!(left, ["b"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn a_create_another_process_pushed_once_its_lease_ran_out_keeps_that_ones_vault_id() {
+        let dir = std::env::temp_dir().join(format!("opcore-{}", Uuid::now_v7()));
+        let clock = Arc::new(ManualClock::new(Instant(0)));
+        let open = || Log::with_clock(&dir.join("log"), [7; 32], clock.clone()).unwrap();
+        let (first, second) = (open(), open());
+        let local = Log::new_local();
+        let create = Op::Create {
+            params: ItemParams::default(),
+            attempted: false,
+        };
+        first
+            .write([(local.clone(), create)], &BTreeMap::new())
+            .unwrap();
+
+        // The first's call outlasts its lease: the second takes the create
+        // over and lands it first; the first's landing is then left as it is.
+        // (The first's push still ends in an error: the task it held is no
+        // longer its to let go.)
+        let _ = first.push(false, |round| {
+            clock.advance(LEASE_MS + 1);
+            second
+                .push(false, |taken| {
+                    taken
+                        .iter()
+                        .map(|_| Pushed::Done(Some("second".into())))
+                        .collect()
+                })
+                .unwrap();
+            round
+                .iter()
+                .map(|_| Pushed::Done(Some("first".into())))
+                .collect()
+        });
+        // A later Sync finds nothing left and the read model caught up.
+        second
+            .push(false, |taken| {
+                panic!("{} streams left to push", taken.len())
+            })
+            .unwrap();
+        let reading = second.read().unwrap();
+        assert!(reading.ops.is_empty());
+        assert_eq!(Log::vault_id_of(&local, &reading.ids), "second");
+        assert!(!reading.ids.contains_key("first"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

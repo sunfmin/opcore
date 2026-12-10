@@ -177,6 +177,18 @@
       "test": "opcore::core::tests::the_core_is_told_the_unix_time_in_milliseconds",
       "hash": "748de794c562a5ef",
       "reason": "It asserts now_ms is the Unix time in milliseconds, between two reads of the clock; a_sign_in_runs_on_the_embedded_core_and_answers_its_refusal only runs it on the way to a refused URL and asserts the refusal, so a wrong unit or epoch would pass there (the server would refuse the signature only on a real sign-in)."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::http::tests::headers_are_sent_lowercased_without_the_ones_the_host_sets",
+      "hash": "0b44863650a65fb4",
+      "reason": "Its assertion, the request head as sent (header names lowercased, host, length and connection set by the host alone), maps to none in only_a_kept_connection_closed_unanswered_is_dialed_again, which never checks what is written. Folding it there puts it on a test that sends over two connections, so the bytes sent would hold both exchanges and a failure would not say which behaviour broke; 6 ms saved."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::sealed::tests::a_file_sesame_sealed_opens",
+      "hash": "0e1dd0ef9360dcff",
+      "reason": "It opens a fixture sesame's own code sealed (55d7766) to its known text: the only check that the key derivation and format still match sesame's. opens_only_under_the_same_secret_and_context round-trips this code's own seal, so it passes when both sides change together; merging would hide whether compatibility or sealing broke."
     }
   ],
   "kept_files": [
@@ -211,6 +223,14 @@
       "commits_90d": 8,
       "commits_total": 8,
       "reason": "Already deep: the three-method Core seam (init_client, invoke, release_client over JSON text) hides wasmi, the 16 extism kernel imports and 1Password's four, the HTTP allowlist to *.1password.com and the kernel's output and error read-back; its 90-day churn is mostly tests and mutant records (opcore#34, #44, #52, #55), not interface change. Moving client_config and invocation into the trait would put JSON parsing in every test fake and deepen nothing."
+    },
+    {
+      "suite": "rust",
+      "file": "src/http.rs",
+      "prod_lines": 229,
+      "commits_90d": 5,
+      "commits_total": 5,
+      "reason": "Already deep: a small interface (allowed, Http::send, the Dial seam) hides HTTP/1.1 framing (length, chunked, to-the-end), kept-alive connection reuse with one redial of a stale one, and the *.1password.com allowlist (ADR 0001). No pass-through layers; its tests go through send with a scripted Dial and through read_response, never past them. Churn is fixes inside that one concept, not a spread interface."
     }
   ],
   "kept_spans": [
@@ -285,6 +305,15 @@
       "function": "linker (closure)",
       "hash": "271ee66433881465",
       "reason": "The Core's http_headers import: the Core asks for an answer's headers only after http_request got one from a real *.1password.com over TLS (the host refuses every other URL, ADR 0001); no fast test reaches it, so a test could only run it against the real server."
+    },
+    {
+      "suite": "rust",
+      "file": "src/copy.rs",
+      "start": 653,
+      "end": 654,
+      "function": "Copy::push_writes (closure)",
+      "hash": "68b7ab4499b04a62",
+      "reason": "The push's error is kept and returned. On a damaged file close fails the same way, so the outcome does not change; the one case where it does (a lease another process took over mid-push) needs a real-clock wait of LEASE_MS (5 min) through Copy, which uses SystemClock. pending::tests covers that case at the Log level."
     }
   ],
   "kept_mutants": [
