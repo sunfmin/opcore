@@ -189,6 +189,24 @@
       "test": "opcore::sealed::tests::a_file_sesame_sealed_opens",
       "hash": "0e1dd0ef9360dcff",
       "reason": "It opens a fixture sesame's own code sealed (55d7766) to its known text: the only check that the key derivation and format still match sesame's. opens_only_under_the_same_secret_and_context round-trips this code's own seal, so it passes when both sides change together; merging would hide whether compatibility or sealing broke."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::pending::tests::a_push_longer_than_its_leases_keeps_every_stream_it_holds_from_another_process",
+      "hash": "84fda59790b434b0",
+      "reason": "Setups conflict: it checks a push that renews its leases (rounds of 2/3 a lease) keeps every stream from another process; the other test needs the lease to run out in one call so the other process takes over. Its assertions (the rounds pushed, the op left, the second process taking nothing) have no counterpart there, and one clock cannot do both."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::change::tests::a_change_keeps_another_hosts_change_to_any_other_part",
+      "hash": "e4804e49ee5d799a",
+      "reason": "Setups conflict: it asserts a change over disjoint edits overwrites nothing (empty list) and keeps their title and field B; the other test needs overlapping edits, whose overwrites it names. Folding both edits into one current makes the empty-overwrite assertion impossible, so neither can take the other's assertions."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::http::tests::only_a_kept_connection_closed_unanswered_is_dialed_again",
+      "hash": "6357cb2cf4c7ccf9",
+      "reason": "Its assertions (a kept connection closed unanswered is redialed once; a new one closed unanswered fails and dials nothing more) check retry behaviour; the other test checks only the header bytes sent. No assertion maps, and a merge would hide which of two unrelated behaviours failed while saving a scripted dial of no cost."
     }
   ],
   "kept_files": [
