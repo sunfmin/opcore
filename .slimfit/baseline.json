@@ -201,6 +201,12 @@
       "test": "opcore::change::tests::a_change_keeps_another_hosts_change_to_any_other_part",
       "hash": "e4804e49ee5d799a",
       "reason": "Setups conflict: it asserts a change over disjoint edits overwrites nothing (empty list) and keeps their title and field B; the other test needs overlapping edits, whose overwrites it names. Folding both edits into one current makes the empty-overwrite assertion impossible, so neither can take the other's assertions."
+    },
+    {
+      "suite": "rust",
+      "test": "opcore::http::tests::only_a_kept_connection_closed_unanswered_is_dialed_again",
+      "hash": "6357cb2cf4c7ccf9",
+      "reason": "Its assertions (a kept connection closed unanswered is redialed once; a new one closed unanswered fails and dials nothing more) check retry behaviour; the other test checks only the header bytes sent. No assertion maps, and a merge would hide which of two unrelated behaviours failed while saving a scripted dial of no cost."
     }
   ],
   "kept_files": [
