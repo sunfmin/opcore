@@ -17,8 +17,8 @@ check = ["test docs_budget_md_is_what_each_operation_spends, the_account_counts_
 
 [[promise]]
 name = "batch-calls"
-says = "The least Budget: lists are `ItemsList`, reads `ItemsGetAll`, several creates or removes one batch call, and what a write returns is kept, not read back."
-source = "docs/adr/0001-the-1password-core-in-wasmi.md:27"
+says = "The least Budget: lists are `ItemsList`, reads `ItemsGetAll`, several creates or removes one batch call (the Core's most per call: `BATCH_MOST`), and what a write returns is kept, not read back."
+source = "docs/adr/0001-the-1password-core-in-wasmi.md:31"
 check = ["test creating_n_is_one_batch_call_and_nothing_is_read_back, list_is_one_items_list_and_reading_n_is_one_items_get_all, removing_n_is_one_delete_all_or_an_archive_each, reading_or_deleting_82_is_a_batch_call_of_50_then_one_of_32"]
 
 [[promise]]
@@ -30,7 +30,7 @@ check = ["test the_next_sync_pushes_each_item_in_order_and_reads_nothing_back, a
 [[promise]]
 name = "push-keeps-item-order"
 says = "**Rounds**: each round replays every item's first pending write on the current item, so one item's writes reach the vault in order, each after the one before it; across items no order holds."
-source = "docs/adr/0004-a-push-batches-each-round.md:13"
+source = "docs/adr/0004-a-push-batches-each-round.md:14"
 check = ["test an_items_later_write_waits_for_its_earlier_one_while_other_items_batch, the_next_sync_pushes_each_item_in_order_and_reads_nothing_back"]
 
 [[promise]]
